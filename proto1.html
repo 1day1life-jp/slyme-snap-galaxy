@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0a0620">
+<title>SLYME SNAP GALAXY - Prototype 1</title>
+<style>
+html,body{margin:0;height:100%;background:#0a0620;overflow:hidden;overscroll-behavior:none;position:fixed;inset:0;width:100%}
+body,canvas,button{touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+canvas{position:absolute;image-rendering:pixelated;image-rendering:crisp-edges;image-rendering:pixelated}
+#hud{pointer-events:none}
+#snd{position:absolute;right:max(4px,env(safe-area-inset-right));top:max(4px,env(safe-area-inset-top));width:44px;height:44px;padding:10px;border:0;background:none;color:#8ea3d4;cursor:pointer}
+#snd svg{display:block;width:24px;height:24px}
+#snd:focus-visible{outline:2px solid #3ff0ff}
+#snd[aria-pressed=false] .w{display:none}
+#snd[aria-pressed=true] .x{display:none}
+</style>
+</head>
+<body>
+<canvas id="bg"></canvas>
+<canvas id="fg" aria-label="Board of slimes. Trace three or more of one color, then let go."></canvas>
+<canvas id="hud"></canvas>
+<button id="snd" type="button" aria-label="Sound" aria-pressed="true"><svg viewBox="0 0 12 12" shape-rendering="crispEdges" fill="currentColor"><path d="M1 4h2v4H1zM3 3h1v6H3zM4 2h1v8H4zM5 1h1v10H5z"/><path class="w" d="M8 4h1v4H8zM10 2h1v8h-1z"/><path class="x" d="M8 4h1v1H8zM11 4h1v1h-1zM9 5h2v2H9zM8 7h1v1H8zM11 7h1v1h-1z"/></svg></button>
+<script>
+'use strict';
+/* ============================================================
+   All lengths are in "dots" (one drawn pixel of the pixel art).
+   ============================================================ */
+const COLS=7, ROWS=8, CX=26, CY=30;          // board and cell pitch
+const BW=212, BH=292, OX=28, OY=36;          // board picture size, centre of cell (0,0)
+const TL=8, TT=17, TR=204, TB=283;           // inside of the glass tank
+const R0=16;                                 // radius of a single slime
+const RMAX=36, RGROW=.42;                    // big slime: R0*(1+RGROW*ln(n)), never above RMAX
+const MIN=3;                                 // shortest trace that snaps
+const HIT=15;                                // finger catches a neighbour within this many dots
+const HOME_K=170, PUSH_K=430, DAMP=9;        // spring to own cell, push between bodies, drag
+const JIG_HZ=3.3, JIG_Z=.12;                 // wobble: frequency and damping ratio
+const SAG_WAIT=.12, SAG_TIME=.85, SAG_ALL=12, SAG_SEG=5; // droop while the finger rests
+const SNAP_BASE=.20, SNAP_PER=.018, SNAP_CAP=.38;        // seconds to shrink into one
+const FALL_G=1500, FALL_WAIT=.10;
+const IDLE_DEMO=8;
+
+const rnd=(a=1,b)=>b===undefined?Math.random()*a:a+Math.random()*(b-a);
+const clamp=(v,a,b)=>v<a?a:v>b?b:v, lerp=(a,b,t)=>a+(b-a)*t, TAU=Math.PI*2;
+const CROWD=1.32;                            // total body area allowed, against 56 single slimes
+let EASE=1;                                  // 1 = full growth; drops when many big ones share the tank
+const sizeR=(n,k=EASE)=>R0+(Math.min(RMAX,R0*(1+RGROW*Math.log(n)))-R0)*k;
+function fitSizes(){const sum=k=>blobs.reduce((a,b)=>a+sizeR(b.n,k)**2,0),cap=CROWD*COLS*ROWS*R0*R0;
+  if(sum(1)<=cap)EASE=1;else{let a=0,b=1;for(let i=0;i<14;i++){const m=(a+b)/2;if(sum(m)>cap)b=m;else a=m}EASE=a}
+  for(const b of blobs)if(!b.eat)b.rt=sizeR(b.n)}
+const hex=h=>[parseInt(h.slice(1,3),16),parseInt(h.slice(3,5),16),parseInt(h.slice(5,7),16)];
+// outline, deep, body, light, glow
+const PAL=[
+ ['#0a4a94','#1f9ff0','#45d2ff','#9cf0ff','#e4fdff'],
+ ['#8a1060','#f03a9c','#ff72b8','#ffb0d8','#ffe8f4'],
+ ['#8a4a00','#ffa61a','#ffd43a','#ffef8a','#fffbe0'],
+ ['#371a96','#7446ec','#a078ff','#cbb0ff','#f0e8ff']].map(p=>p.map(hex));
+
+/* ---------- board ---------- */
+let blobs=[], grid=[], uid=1;
+const hx=c=>OX+c*CX, hy=(c,r)=>OY+r*CY+(c&1?15:0);
+function mk(c,col,row,n=1){const b={id:uid++,c,n,col,row,hx:hx(col),hy:hy(col,row),x:hx(col),y:hy(col,row),vx:0,vy:0,
+  r:sizeR(n),rv:0,rt:sizeR(n),e1:0,e2:0,v1:0,v2:0,wait:0,fall:false,chain:-1,blink:rnd(1,6),sx:0,sy:0,svx:0,svy:0,ph:rnd(TAU),hot:0,look:0};blobs.push(b);return b}
+const at=(c,r)=>c>=0&&c<COLS&&r>=0&&r<ROWS?grid[c][r]:null;
+const NB=[[[0,-1],[0,1],[-1,-1],[-1,0],[1,-1],[1,0]],[[0,-1],[0,1],[-1,0],[-1,1],[1,0],[1,1]]];
+const cellNear=b=>NB[b.col&1].map(d=>at(b.col+d[0],b.row+d[1])).filter(Boolean);
+const adjCell=(a,b)=>NB[a.col&1].some(d=>a.col+d[0]===b.col&&a.row+d[1]===b.row);
+// neighbours = next to each other in the grid, or bodies that visibly touch
+const adj=(a,b)=>adjCell(a,b)||a.wait<=0&&b.wait<=0&&Math.hypot(a.x-b.x,a.y-b.y)<(a.r+b.r)*.97+1;
+const near=b=>blobs.filter(o=>o!==b&&adj(b,o));
+function group(b){const s=new Set([b]),q=[b];while(q.length)for(const o of near(q.pop()))if(o.c===b.c&&!s.has(o)){s.add(o);q.push(o)}return s}
+const hasMove=()=>blobs.some(b=>{const o=cellNear(b).filter(q=>q.c===b.c);return o.length>1});
+function ensureMove(fresh){let t=0;while(!hasMove()&&t++<40)for(const b of fresh)b.c=rnd(4)|0;
+  while(!hasMove()){const b=blobs[rnd(blobs.length)|0],o=cellNear(b).filter(q=>q.n===1);if(b.n===1&&o.length>1)o[0].c=o[1].c=b.c}}
+const DEMO=[[1,3],[2,4],[3,3],[4,4],[5,3]];
+function fill(){blobs=[];grid=[];for(let c=0;c<COLS;c++){grid[c]=[];for(let r=0;r<ROWS;r++)grid[c][r]=mk(rnd(4)|0,c,r)}
+  const d=DEMO.map(p=>grid[p[0]][p[1]]);for(const b of d)for(const o of cellNear(b))if(o.c===0)o.c=1+(rnd(3)|0);for(const b of d)b.c=0;ensureMove(blobs)}
+
+/* ---------- finger, trace, snap ---------- */
+let chain=[], segs=[], tip=null, finger=null, still=0, sag=0, sagV=0, snaps=[], drops=[], rings=[], time=0, played=0, idle=0, dripT=0;
+const kick=(b,dx,dy,a)=>{const l=Math.hypot(dx,dy)||1,u=dx/l,v=dy/l,c2=u*u-v*v,s2=2*u*v;b.v1+=a*c2;b.v2+=a*s2}; // a>0 stretches along (dx,dy)
+const newSeg=()=>({o:[0,1,2,3].map(()=>({x:0,y:0,vx:0,vy:0}))});
+let shown=[];const owner=(x,y)=>{x|=0;y|=0;if(x<TL||x>=TR||y<TT||y>=TB)return null;const i=y*BW+x,b=ID[i]>=0&&shown[ID[i]];return b&&!b.dead?[b,G1[i]/b.r]:null}; // what is drawn under the finger
+function pick(x,y){const w=owner(x,y);if(w)return w[0];let m=null,md=9;for(const b of blobs){if(b.y<TT-4)continue;const d=Math.hypot(b.x-x,b.y-y)-b.r;if(d<md){md=d;m=b}}
+  return m}
+function markHot(){const g=chain.length?group(chain[0]):null;for(const b of blobs)b.hot=g?(g.has(b)?1:-1):0}
+function press(x,y){
+  if(chain.length)drop(false);
+  const b=pick(x,y);if(!b)return false;
+  finger={x,y,px:x,py:y};b.deep=0;still=0;sag=0;sagV=0;chain=[b];b.chain=0;segs=[newSeg()];tip={x:b.x,y:b.y,vx:0,vy:0};
+  kick(b,1,.0,9.5);b.rv+=46;                                   // squish flat
+  for(const o of blobs)if(o!==b){const dx=o.x-b.x,dy=o.y-b.y,d=Math.hypot(dx,dy);if(d<46){o.vx+=dx/d*70;o.vy+=dy/d*70;kick(o,dx,dy,-3.4)}}
+  markHot();Snd.press(b.c);buzz(6);return true}
+function add(b){const l=chain[chain.length-1];b.chain=chain.length;b.deep=99;chain.push(b);segs.push(newSeg());b.pulse=1;
+  kick(b,b.x-l.x,b.y-l.y,-6);still=0;Snd.add(chain.length);buzz(chain.length===MIN?12:5)}
+function pop(){const b=chain.pop();segs.pop();b.chain=-1;b.r=Math.min(b.r,b.rt*.8);b.rv+=40;kick(b,1,0,5);still=0;Snd.back(chain.length)}
+const SLACK=14, BACK=11;                              // a same-colour slime that jiggled this far away still joins
+const joins=(a,b)=>adj(a,b)||b.hot>0&&b.wait<=0&&Math.hypot(a.x-b.x,a.y-b.y)<a.r+b.r+SLACK;
+function route(l,t){const from=new Map([[l,null]]),q=[[l,0]];while(q.length){const[a,n]=q.shift();if(a===t){const r=[];for(let k=t;k!==l;k=from.get(k))r.unshift(k);return r}
+  if(n<3)for(const o of blobs)if(o.c===l.c&&o.chain<0&&!from.has(o)&&joins(a,o)){from.set(o,a);q.push([o,n+1])}}return null}
+function step1(x,y){
+  for(let guard=0;guard<4;guard++){
+    const l=chain[chain.length-1],p=chain[chain.length-2],D=b=>Math.hypot(b.x-x,b.y-y)-Math.max(0,b.rt-R0)*.5;
+    l.deep=Math.min(l.deep,D(l));
+    const w=owner(x,y);if(w&&w[1]>.50&&w[0].c===l.c&&w[0].chain<0&&joins(l,w[0])){add(w[0]);continue}
+    let m=l,md=D(l);
+    if(p){const d=D(p);if(d<md&&d<BACK){md=d;m=p}}
+    for(const o of blobs)if(o.c===l.c&&o.chain<0&&joins(l,o)){const d=D(o);if(d<md){md=d;m=o}}
+    if(m===l||md>HIT){ // the finger is on a same-colour slime further on: join it through the shortest free route
+      let t=w&&w[0].c===l.c&&w[0].chain<0?w[0]:null,td=13;if(!t)for(const o of blobs)if(o.c===l.c&&o.chain<0){const d=D(o);if(d<td){td=d;t=o}}
+      const via=t&&route(l,t);if(via){via.forEach(add);continue}
+      // three touching slimes joined in the "wrong" order: swap the last two when that opens the way
+      if(t&&p&&joins(p,t)){const k=chain.length,z=chain[k-3];if(!z||joins(z,l)){chain[k-1]=p;chain[k-2]=l;p.chain=k-1;l.chain=k-2;add(t);continue}}
+      return}
+    if(m===p){const k=chain.length,z=chain[k-3];
+      // the finger only brushed p before and really reaches it now: it becomes the end, nothing is undone
+      if(p.deep>8&&l.deep<=8&&(!z||joins(z,l))){chain[k-1]=p;chain[k-2]=l;p.chain=k-1;l.chain=k-2;p.deep=0;return}
+      pop()}else add(m);
+  }}
+function move(x,y){if(!finger||!chain.length)return;const d=Math.hypot(x-finger.x,y-finger.y),n=Math.max(1,Math.ceil(d/5)),x0=finger.x,y0=finger.y;
+  for(let i=1;i<=n;i++)step1(lerp(x0,x,i/n),lerp(y0,y,i/n));finger.x=x;finger.y=y}
+function drop(ok=true){
+  if(!chain.length)return;const ch=chain,k=ch.length;
+  if(ok&&k>=MIN)snap(ch);else for(const b of ch){b.chain=-1;b.pulse=0;b.rv+=60;b.r=Math.min(b.r,b.rt*.82);kick(b,b===ch[0]&&k===1?0:rnd(-1,1),1,k===1?8:9);if(k>1)b.vy-=30}
+  if(!(ok&&k>=MIN)&&ok)Snd.off();
+  chain=[];segs=[];tip=null;finger=null;markHot()}
+function snap(ch){
+  const path=ropePoints(),e=ch[ch.length-1],n=ch.reduce((s,b)=>s+b.n,0);
+  // cut the free tip: everything gathers on the last slime that was joined
+  let best=0,bd=1e9;path.forEach((p,i)=>{const d=Math.hypot(p.x-e.x,p.y-e.y);if(d<=bd){bd=d;best=i}});
+  const tail=path.slice(best).reverse();path.length=best+1;
+  const s={path,tail,m:e,ex:e.x,ey:e.y,t:0,dur:Math.min(SNAP_CAP,SNAP_BASE+SNAP_PER*ch.length),c:e.c,k:ch.length,face:ch[0],from:e.rt};
+  snaps.push(s);
+  for(const b of ch)if(b!==e){grid[b.col][b.row]=null;b.dead=true}
+  blobs=blobs.filter(b=>!b.dead);
+  e.chain=-1;e.n=n;e.pulse=0;e.rt=s.from;e.r=Math.min(e.r,s.from);e.eat=s;
+  const fresh=[];
+  for(let c=0;c<COLS;c++){const col=grid[c].filter(Boolean),miss=ROWS-col.length;if(!miss)continue;
+    for(let r=ROWS-1;r>=0;r--){const i=r-miss;let b;
+      if(i>=0){b=col[i];if(b.row!==r){b.row=r;b.hy=hy(c,r);b.wait=FALL_WAIT+rnd(.03);b.fall=true}}
+      else{b=mk(rnd(4)|0,c,r);b.y=TT-R0-6-(miss-1-r)*CY-(c&1?0:8);b.wait=FALL_WAIT+rnd(.05);b.fall=true;fresh.push(b)}
+      grid[c][r]=b}}
+  fitSizes();e.rt=s.from;ensureMove(fresh);Snd.snap(ch.length,s.dur);if(!demo)played++}
+function land(s){const m=s.m;m.eat=null;m.rt=sizeR(m.n);m.boost=1;const p=s.path,a=p[Math.max(0,p.length-4)],e=p[p.length-1];
+  let dx=e.x-a.x,dy=e.y-a.y;const l=Math.hypot(dx,dy)||1;dx/=l;dy/=l;
+  m.r=Math.max(m.r,m.rt*.86);m.rv+=150;kick(m,dx,dy,11.5);m.vx+=dx*120;m.vy+=dy*120;m.svx+=dx*160;m.svy+=dy*160;m.blink=.9;
+  for(const o of blobs)if(o!==m){const x=o.x-m.x,y=o.y-m.y,d=Math.hypot(x,y)||1;if(d<92){const f=(1-d/92);o.vx+=x/d*210*f;o.vy+=y/d*210*f;kick(o,x,y,-4.5*f)}}
+  rings.push({b:m,t:0,c:m.c});
+  for(let i=0,q=5+Math.min(9,s.k);i<q;i++){const g=rnd(TAU);drops.push({x:m.x+Math.cos(g)*m.rt,y:m.y+Math.sin(g)*m.rt,vx:Math.cos(g)*rnd(40,110)+dx*50,vy:Math.sin(g)*rnd(40,110)-40,t:0,l:rnd(.25,.55),c:m.c})}
+  Snd.land(m.n);buzz(18)}
+
+/* ---------- the stretched body ---------- */
+function ropePoints(){
+  const k=chain.length;if(!k)return[];
+  const P=[];for(let i=0;i<k;i++){const a=chain[i];P.push({x:a.x,y:a.y,r:0,b:a});
+    const q=i<k-1?chain[i+1]:tip,s=segs[i];if(i===k-1&&Math.hypot(tip.x-a.x,tip.y-a.y)<3)break;
+    s.o.forEach((o,j)=>{const t=(j+1)/5;P.push({x:lerp(a.x,q.x,t)+o.x,y:lerp(a.y,q.y,t)+o.y,r:0})});
+    if(i===k-1)P.push({x:tip.x,y:tip.y,r:0,tip:1})}
+  let len=0,area=0;for(let i=1;i<P.length;i++)len+=Math.hypot(P[i].x-P[i-1].x,P[i].y-P[i-1].y);
+  for(const b of chain)area+=Math.PI*R0*R0;
+  // the same amount of slime spread over a longer path gets thinner
+  const w=clamp(.5*area/(len+R0*1.5),5.5,R0*.94),N=P.length-1||1;
+  for(let i=0;i<P.length;i++){const p=P[i],s=i/N;let r=w;
+    if(p.b)r=w+Math.max(0,p.b.rt-R0)*.62+(p.b.pulse||0)*4.5;
+    else{const seg=i%5;r=w*(1-.13*Math.sin(Math.PI*seg/5))}
+    if(k>1)r*=1+sag*(.30*Math.sin(Math.PI*s)-.10);
+    if(p.tip)r=Math.min(r,k===1?11:w*.96);
+    p.r=r}
+  for(let i=1;i<P.length-1;i++)if(!P[i].b){let e=0;const a=P[i-1],b=P[i+1];e=Math.max(a.b?a.r:0,b.b?b.r:0);if(e>P[i].r)P[i].r=lerp(P[i].r,e,.45)}
+  for(let q=0;q<2;q++)for(let i=1;i<P.length-1;i++){P[i].x=(P[i-1].x+P[i].x*2+P[i+1].x)/4;P[i].y=(P[i-1].y+P[i].y*2+P[i+1].y)/4}
+  return P}
+function snapPoints(s){const u=Math.pow(clamp(s.t/s.dur,0,1),1.75),N=s.path.length-1,ddx=s.m.x-s.ex,ddy=s.m.y-s.ey,out=[],f=u*N;
+  const ex=s.ex,ey=s.ey,sx=s.path[0].x,sy=s.path[0].y;
+  const pt=q=>{const i=Math.min(N-1,Math.max(0,Math.floor(q))),t=q-i,a=s.path[i],b=s.path[Math.min(N,i+1)],w=q/N;
+    let x=lerp(a.x,b.x,t),y=lerp(a.y,b.y,t);const lx=lerp(sx,ex,w),ly=lerp(sy,ey,w),z=u*.35;
+    x=lerp(x,lx,z);y=lerp(y,ly,z);return{x:x+ddx*w,y:y+ddy*w,r:lerp(a.r,b.r,t)*(1-.38*u)}};
+  if(N>0){const h=pt(f);h.r=Math.min(R0*1.15,h.r+3.5+u*5);h.head=1;out.push(h);for(let q=Math.floor(f)+1;q<=N;q++)out.push(pt(q))}
+  if(s.tail.length>1&&u<.5){const T=s.tail.length-1,g=u*2;for(let i=Math.floor(g*T);i<=T;i++){const p=s.tail[i];out.push({x:p.x+ddx,y:p.y+ddy,r:p.r*(1-.5*g)})}}
+  return out}
+
+/* ---------- physics ---------- */
+let ropes=[];
+function physics(dt){
+  // finger tip and droop
+  if(chain.length&&finger){
+    const l=chain[chain.length-1],mv=Math.hypot(finger.x-finger.px,finger.y-finger.py)/dt;finger.px=lerp(finger.px,finger.x,.3);finger.py=lerp(finger.py,finger.y,.3);
+    if(mv<45)still+=dt;else still=0;
+    const want=still>SAG_WAIT?1-Math.pow(1-clamp((still-SAG_WAIT)/SAG_TIME,0,1),2):0;
+    sagV+=((want-sag)*90-sagV*11)*dt;sag+=sagV*dt;
+    let dx=finger.x-l.x,dy=finger.y-l.y,d=Math.hypot(dx,dy)||1e-3,L=d<24?d:24+18*(1-Math.exp(-(d-24)/18));
+    const tx=l.x+dx/d*L,ty=l.y+dy/d*L;tip.vx+=((tx-tip.x)*1500-tip.vx*48)*dt;tip.vy+=((ty-tip.y)*1500-tip.vy*48)*dt;tip.x+=tip.vx*dt;tip.y+=tip.vy*dt;
+    const k=chain.length,N=Math.max(1,k-1+(L>8?1:0)),big=Math.min(1,N/2);
+    segs.forEach((s,i)=>s.o.forEach((o,j)=>{const w=(i+(j+1)/5)/N,ty=sag*big*(SAG_SEG*Math.sin(Math.PI*(j+1)/5)+(w<1?SAG_ALL*Math.sin(Math.PI*w):0));
+      o.vx+=(-o.x*300-o.vx*8)*dt;o.vy+=((ty-o.y)*300-o.vy*8)*dt;
+      const a=chain[i];o.vx+=(a.vx-(o.ax||0))*-.35;o.vy+=(a.vy-(o.ay||0))*-.35;o.ax=a.vx;o.ay=a.vy;o.x+=o.vx*dt;o.y+=o.vy*dt}));
+    chain.forEach((b,i)=>{const w=i/N;b.tx=0;b.ty=sag*big*SAG_ALL*Math.sin(Math.PI*w);
+      if(i===k-1){b.tx=(tip.x-b.hx)*.13;b.ty+=(tip.y-b.hy)*.13}else if(i===0&&k>1){b.tx=(chain[1].x-b.x)*.12;b.ty+=(chain[1].y-b.y)*.12}});
+    if(sag>.9&&k>2){dripT-=dt;if(dripT<0&&ropes[0]){dripT=.8;const p=ropes[0].p.reduce((m,q)=>q.y+q.r>m.y+m.r?q:m);drops.push({x:p.x,y:p.y+p.r,vx:0,vy:4,t:0,l:.8,c:chain[0].c})}}else dripT=.15;
+  }
+  ropes=[];if(chain.length)ropes.push({p:ropePoints(),c:chain[0].c,live:1});
+  for(const s of snaps)ropes.push({p:snapPoints(s),c:s.c,s});
+  for(const b of blobs){
+    if(b.wait>0){b.wait-=dt;continue}
+    if(b.fall){b.vy+=FALL_G*dt;const sp=Math.min(.34,b.vy*.0009);b.v1+=(-sp-b.e1)*60*dt;
+      if(b.y+b.vy*dt>=b.hy){b.fall=false;b.y=b.hy;const v=b.vy;b.vy=v*.12;kick(b,1,0,Math.min(12,v*.030));if(v>140)for(const o of cellNear(b))if(!o.fall){o.vy+=v*.05*(o.y>b.y?1:.3);kick(o,1,0,v*.008)}
+        if(v>120)Snd.pat(v)}}
+    else{const t=b.chain>=0;b.vx+=((b.hx+(t?b.tx||0:0)-b.x)*HOME_K-b.vx*DAMP)*dt;b.vy+=((b.hy+(t?b.ty||0:0)-b.y)*HOME_K-b.vy*DAMP)*dt}
+  }
+  // bodies push each other
+  for(let i=0;i<blobs.length;i++){const a=blobs[i];if(a.wait>0)continue;for(let j=i+1;j<blobs.length;j++){const b=blobs[j];if(b.wait>0)continue;
+    const dx=b.x-a.x,dy=b.y-a.y;if(dx>64||dx<-64||dy>64||dy<-64)continue;const d=Math.hypot(dx,dy)||.01,o=(a.r+b.r)*.91-d;if(o<=0)continue;
+    const f=PUSH_K*Math.min(o,18)*dt,ma=a.rt*a.rt,mb=b.rt*b.rt,s=ma+mb,ux=dx/d,uy=dy/d;
+    if(a.chain<0||b.chain>=0){a.vx-=ux*f*2*mb/s;a.vy-=uy*f*2*mb/s}if(b.chain<0||a.chain>=0){b.vx+=ux*f*2*ma/s;b.vy+=uy*f*2*ma/s}
+    const q=o*2.2*dt*10;kick(a,dx,dy,-q*R0/a.rt);kick(b,dx,dy,-q*R0/b.rt)}}
+  // the stretched body shoves other colours aside
+  for(const R of ropes)for(let i=0;i<R.p.length;i++){const p=R.p[i];for(const b of blobs){if(b.chain>=0||b.wait>0||R.s&&b===R.s.m||R.live&&b.c===R.c&&!(p.tip&&b.hot>0))continue;
+    const dx=b.x-p.x,dy=b.y-p.y,m=p.r+b.r*.95+(p.tip||p.head?9:5);if(dx>m||dx<-m||dy>m||dy<-m)continue;const d=Math.hypot(dx,dy)||.01,o=m-d;if(o<=0)continue;
+    if(R.live&&b.c===R.c){b.vx-=dx/d*150*dt;b.vy-=dy/d*150*dt;kick(b,dx,dy,3*dt);continue}
+    const f=Math.min(o,16)*(p.tip||p.head?380:135)*dt;b.vx+=dx/d*f;b.vy+=dy/d*f;kick(b,dx,dy,-o*(p.tip||p.head?7:2.4)*dt)}}
+  for(const b of blobs){
+    const w=TAU*JIG_HZ*Math.pow(R0/b.rt,.55),c=2*JIG_Z*w;let t1=0;if(b.chain===0&&chain.length===1)t1=.24+.12*sag;      // held flat under the finger
+    b.v1+=((t1-b.e1)*w*w-b.v1*c)*dt;b.v2+=(-b.e2*w*w-b.v2*c)*dt;b.e1+=b.v1*dt;b.e2+=b.v2*dt;
+    const m=Math.hypot(b.e1,b.e2),mx=b.chain===0||b.n>=MIN?.36:.25;if(m>mx){b.e1*=mx/m;b.e2*=mx/m;b.v1*=.6;b.v2*=.6}
+    const wr=17;b.boost=Math.max(0,(b.boost||0)-dt*1.1);b.rv+=((b.rt+b.boost*(sizeR(b.n,1)-b.rt)-b.r)*wr*wr-b.rv*wr*.5)*dt;b.r=clamp(b.r+b.rv*dt,6,RMAX+6);
+    if(b.wait<=0){b.x+=b.vx*dt;b.y+=b.vy*dt}
+    const lx=b.r*.72;if(b.x<TL+lx){b.x=TL+lx;b.vx*=-.3}if(b.x>TR-lx){b.x=TR-lx;b.vx*=-.3}if(b.y>TB-lx){b.y=TB-lx;b.vy*=-.3}
+    b.svx+=(-b.sx*70-b.svx*3.2-b.vx*1.6)*dt;b.svy+=(-b.sy*70-b.svy*3.2-b.vy*1.6)*dt;b.sx=clamp(b.sx+b.svx*dt,-7,7);b.sy=clamp(b.sy+b.svy*dt,-7,7);
+    if(b.pulse>0)b.pulse=Math.max(0,b.pulse-dt*4.5);
+    b.blink-=dt;if(b.blink<-.13)b.blink=rnd(1.5,7)}
+  for(const s of snaps){s.t+=dt;const u=Math.pow(clamp(s.t/s.dur,0,1),1.75);if(!s.m.dead&&s.m.eat===s)s.m.rt=lerp(s.from,sizeR(s.m.n),u*.7);if(s.t>=s.dur){s.done=1;if(!s.m.dead&&s.m.eat===s)land(s)}}
+  snaps=snaps.filter(s=>!s.done);
+  for(const d of drops){d.t+=dt;d.vy+=260*dt;d.x+=d.vx*dt;d.y+=d.vy*dt}drops=drops.filter(d=>d.t<d.l&&d.y<TB);
+  for(const r of rings)r.t+=dt;rings=rings.filter(r=>r.t<.4&&!r.b.dead);
+}
+
+/* ---------- pixel renderer ---------- */
+const $=i=>document.getElementById(i),bg=$('bg'),fg=$('fg'),hud=$('hud'),bx=bg.getContext('2d'),fx=fg.getContext('2d'),ux=hud.getContext('2d');
+fg.width=BW;fg.height=BH;const img=fx.createImageData(BW,BH),out=new Uint32Array(img.data.buffer),N=BW*BH;
+const back=new Uint8Array(N*3),G1=new Float32Array(N),G2=new Float32Array(N),ID=new Int16Array(N),RB=new Float32Array(N),HM=new Float32Array(N);
+const back32=new Uint32Array(N),iC=new Uint8Array(80),iL=new Float32Array(80),iK=new Float32Array(80),iB=new Uint8Array(80),PF=new Float32Array(PAL.flat(2));
+const BAY=[0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5].map(v=>v/16-.47);
+const rgb=(r,g,b)=>(255<<24|(b>255?255:b<0?0:b)<<16|(g>255?255:g<0?0:g)<<8|(r>255?255:r<0?0:r))>>>0;
+const hash=(x,y)=>{let h=(x*374761393+y*668265263)|0;h=Math.imul(h^h>>>13,1274126177);return((h^h>>>16)>>>0)/4294967296};
+const noise=(x,y)=>{const a=Math.floor(x),b=Math.floor(y),u=x-a,v=y-b,s=u*u*(3-2*u),t=v*v*(3-2*v);return lerp(lerp(hash(a,b),hash(a+1,b),s),lerp(hash(a,b+1),hash(a+1,b+1),s),t)};
+const NEB=['#080518','#0e0828','#170c3c','#251254','#3d1a72','#5d2388','#852a94'].map(hex);
+function sky(x,y,dim){const n=noise(x/46+3,y/46)*.62+noise(x/19,y/19+9)*.28+noise(x/8,y/8)*.1,k=clamp((n-.27)*9.5*dim+BAY[(y&3)*4+(x&3)],0,6);
+  const c=NEB[Math.round(k)],h=hash(x+7,y+3);if(h>.9966)return[210,225,255];if(h>.993)return[120,120,190];return c}
+let SX=0,SY=0,SCALE=1,DW=0,DH=0;
+function resize(){const dpr=Math.max(1,window.devicePixelRatio||1),w=innerWidth,h=innerHeight,NH=346;
+  let k=Math.min(w*dpr/(BW-6),h*dpr/NH);k=dpr>1&&k<6?Math.floor(k*2)/2:Math.floor(k);k=Math.max(1,k);SCALE=k/dpr;DW=Math.ceil(w/SCALE);DH=Math.ceil(h/SCALE);
+  for(const c of[bg,hud]){c.width=DW;c.height=DH;c.style.cssText=`left:0;top:0;width:${DW*SCALE}px;height:${DH*SCALE}px`}
+  SX=Math.floor((DW-BW)/2);SY=Math.max(22,Math.floor((DH-BH)/2)-4);if(DH<NH)SY=Math.max(8,Math.floor((DH-BH)/2));
+  fg.style.cssText=`left:${SX*SCALE}px;top:${SY*SCALE}px;width:${BW*SCALE}px;height:${BH*SCALE}px`;
+  const im=bx.createImageData(DW,DH),d=new Uint32Array(im.data.buffer);for(let y=0;y<DH;y++)for(let x=0;x<DW;x++){const c=sky(x-SX+500,y-SY+500,1);d[y*DW+x]=rgb(c[0],c[1],c[2])}bx.putImageData(im,0,0);
+  for(let y=0;y<BH;y++)for(let x=0;x<BW;x++){const inn=x>=TL&&x<TR&&y>=TT&&y<TB;let c=sky(x+500,y+500,inn?.72:1);
+    // neon tube frame
+    const dx=Math.max(TL-x,x-TR+1),dy=Math.max(TT-y,y-TB+1),q=dx>0&&dy>0?Math.hypot(dx,dy):Math.max(dx,dy);
+    if(q>0&&q<8){const cy=y/BH,A=[255,63,191],B=[63,240,255],m=[lerp(A[0],B[0],cy),lerp(A[1],B[1],cy),lerp(A[2],B[2],cy)],g=q===2||Math.round(q)===2?1:Math.round(q)===3||Math.round(q)===1?.55:Math.max(0,.3-(q-3)*.06)+BAY[(y&3)*4+(x&3)]*.06;c=c.map((v,i)=>lerp(v,g===1?lerp(m[i],255,.45):m[i],clamp(g,0,1)))}
+    const i=(y*BW+x)*3;back[i]=c[0];back[i+1]=c[1];back[i+2]=c[2];back32[y*BW+x]=rgb(back[i],back[i+1],back[i+2])}
+  hudKey=''}
+function splatBlob(b,id){const m=Math.hypot(b.e1,b.e2),R=b.r,ext=Math.ceil(R*(1+m)+1),det=Math.sqrt(Math.max(.4,1-m*m)),a=(1-b.e1)/det,c=-b.e2/det,d=(1+b.e1)/det,W=1+Math.max(0,R-R0)*.022,
+  x0=Math.max(TL,Math.floor(b.x-ext)),x1=Math.min(TR-1,Math.ceil(b.x+ext)),y0=Math.max(TT,Math.floor(b.y-ext)),y1=Math.min(TB-1,Math.ceil(b.y+ext));
+  for(let y=y0;y<=y1;y++){const v=y+.5-b.y;let i=y*BW+x0;for(let x=x0;x<=x1;x++,i++){const u=x+.5-b.x,p=a*u+c*v,q=c*u+d*v,e=R-Math.sqrt(p*p+q*q),g=e>0?e*W:e;
+    if(g>G1[i]){G2[i]=G1[i];G1[i]=g;ID[i]=id}else if(g>G2[i])G2[i]=g}}}
+function splatRope(P,m,id){let x0=1e9,x1=-1,y0=1e9,y1=-1;const q=[];
+  for(let i=0;i<P.length;i++){const p=P[i];q.push(p);const n=P[i+1];if(n){const d=Math.hypot(n.x-p.x,n.y-p.y),k=Math.min(5,Math.floor(d/4));if(d<40)for(let j=1;j<=k;j++)q.push({x:lerp(p.x,n.x,j/(k+1)),y:lerp(p.y,n.y,j/(k+1)),r:lerp(p.r,n.r,j/(k+1))})}}
+  if(m)q.push({x:m.x,y:m.y,r:m.r,e1:m.e1,e2:m.e2});
+  for(const p of q){const e=p.r*1.5+3;x0=Math.min(x0,p.x-e);x1=Math.max(x1,p.x+e);y0=Math.min(y0,p.y-e);y1=Math.max(y1,p.y+e)}
+  x0=Math.max(TL,x0|0);x1=Math.min(TR-1,Math.ceil(x1));y0=Math.max(TT,y0|0);y1=Math.min(TB-1,Math.ceil(y1));
+  for(let y=y0;y<=y1;y++)RB.fill(-9,y*BW+x0,y*BW+x1+1);
+  for(const p of q){const e=p.r+4,e1=p.e1||0,e2=p.e2||0,det=Math.sqrt(Math.max(.4,1-e1*e1-e2*e2)),a=(1-e1)/det,c=-e2/det,d=(1+e1)/det,E=e1||e2?e*1.45:e,
+    a0=Math.max(x0,Math.floor(p.x-E)),a1=Math.min(x1,Math.ceil(p.x+E)),b0=Math.max(y0,Math.floor(p.y-E)),b1=Math.min(y1,Math.ceil(p.y+E));
+    for(let y=b0;y<=b1;y++){const v=y+.5-p.y;let i=y*BW+a0;for(let x=a0;x<=a1;x++,i++){const u=x+.5-p.x,s=a*u+c*v,t=c*u+d*v,g=p.r-Math.sqrt(s*s+t*t),o=RB[i];if(g<-6)continue;
+      const df=g-o;if(df>3)RB[i]=g;else if(df>-3){const h=(3-Math.abs(df))/3;RB[i]=(g>o?g:o)+h*h*.32}}}}
+  for(let y=y0;y<=y1;y++){let i=y*BW+x0;for(let x=x0;x<=x1;x++,i++){const g=RB[i]+1.5;if(RB[i]<=-1)continue;if(g>G1[i]){G2[i]=G1[i];G1[i]=g;ID[i]=id}else if(g>G2[i])G2[i]=g}}}
+function dot(x,y,c,a=1){x|=0;y|=0;if(x<TL||x>=TR||y<TT||y>=TB)return;const i=y*BW+x;if(a>=1){out[i]=rgb(c[0],c[1],c[2]);return}const o=out[i];out[i]=rgb(lerp(o&255,c[0],a),lerp(o>>8&255,c[1],a),lerp(o>>16&255,c[2],a))}
+const INK=[14,8,34],WH=[255,255,255],MOUTH=[26,12,64],PK=[255,95,200],CY2=[120,235,255];
+function face(x,y,r,b,o){ // o: squeezed / stretched state
+  const s=r/R0,ex=4.6*s*(1+(o.e1||0)*.9),ey=-1.5*s*(1-(o.e1||0)*.5),w=Math.max(2,Math.round(2.1*s)),h=o.shut?1:Math.max(3,Math.round(3.3*s)),X=Math.round(x),Y=Math.round(y+ey);
+  for(const k of[-1,1]){const cx=Math.round(X+k*ex-w/2),cy=Y-(h>>1);for(let j=0;j<h;j++)for(let i=0;i<w;i++){if(w>2&&h>3&&(i===0||i===w-1)&&(j===0||j===h-1))continue;dot(cx+i,cy+j,INK)}
+    if(!o.shut&&s>1.25)dot(cx+(w>>1),cy+1,WH,.85)}
+  const my=Math.round(y+4.2*s);
+  if(s>1.3||o.open){const mw=o.open?Math.max(2,Math.round(2.2*s)):Math.round(5.2*s),mh=o.open?Math.max(4,Math.round(4.2*s)):Math.round(3.8*s);
+    for(let j=0;j<mh;j++)for(let i=-mw;i<=mw;i++){const e=(i/mw)**2+(j/mh)**2*(o.open?1:1);const v=o.open?(i/mw)**2+((j-mh/2)/(mh/2+.5))**2:e;if(v>1)continue;dot(X+i,my-1+j,MOUTH);
+      const a=Math.atan2(j-mh*.45,i*.55)+Math.hypot(i*.55,j-mh*.45)*.75-time*2.2,q=Math.cos(a*2);if(v<.72&&s>1.3){if(q>.55)dot(X+i,my-1+j,PK);else if(q>.25)dot(X+i,my-1+j,[150,70,235]);if(Math.abs(i)<1&&Math.abs(j-mh*.45)<.8)dot(X+i,my-1+j,WH)}}}
+  else{const c=INK;if(b.c===0){dot(X-2,my-1,c);dot(X+1,my-1,c);dot(X-1,my,c);dot(X,my,c)}
+    else if(b.c===1){dot(X-2,my-1,c);dot(X-1,my,c);dot(X,my-1,c);dot(X+1,my,c);dot(X+2,my-1,c)}
+    else if(b.c===2){dot(X-1,my-1,c);dot(X,my-1,c);dot(X-1,my,c);dot(X,my,c)}
+    else{dot(X-2,my,c);dot(X-1,my,c);dot(X,my,c);dot(X+1,my,c)}}}
+function starsIn(b,x,y,r,n,a){const q=Math.min(n,40);for(let i=0;i<q;i++){const g=i*2.39996+b.ph+time*.25,d=r*.74*Math.sqrt((i+.6)/q),px=x+Math.cos(g)*d+b.sx*(.5+(i%3)*.4),py=y+Math.sin(g)*d+b.sy*(.5+(i%3)*.4),t=Math.sin(time*3+i*1.7);
+  const c=i%3===0?[255,240,170]:WH;dot(px,py,c,a);if(q<=16&&t>-.4){const f=a*.85;dot(px-1,py,c,f);dot(px+1,py,c,f);dot(px,py-1,c,f);dot(px,py+1,c,f)}}}
+function render(){
+  G1.fill(0);G2.fill(0);ID.fill(-1);
+  const items=[];
+  for(const b of blobs){if(b.chain>=0||b.eat||b.y<-R0)continue;items.push({b,c:b.c,L:b.hot>0?.10:b.hot<0?-.13:0,R:b.r});splatBlob(b,items.length-1)}
+  shown=items.map(q=>q.b);
+  for(const R of ropes){const s=R.s;if(s&&(s.m.eat!==s))continue;const one=R.live&&chain.length===1?chain[0]:null;items.push({c:R.c,L:R.live?(chain.length>=MIN?.17:.10):.17,R:13,rope:R});splatRope(R.p.filter(p=>!(one&&p.b)),s?s.m:one,items.length-1)}
+  for(let i=0;i<N;i++){if(ID[i]>=0){const a=G1[i],m=(a-G2[i])*.62+.4;HM[i]=a<m?a:m}else HM[i]=0}
+  for(let q=0;q<items.length;q++){iC[q]=items[q].c*15;iL[q]=items[q].L+.50;iK[q]=1/(items[q].R*.7);iB[q]=items[q].R>20?1:0}
+  for(let y=0;y<BH;y++)for(let x=0,i=y*BW;x<BW;x++,i++){
+    const id=ID[i];if(id<0){out[i]=back32[i];continue}
+    const h=HM[i],pc=iC[id];
+    if(h<1.05){const e=G2[i]>0?.75:1;out[i]=0xff000000|(PF[pc+2]*e)<<16|(PF[pc+1]*e)<<8|PF[pc]*e;continue}
+    const l=ID[i-1]===id?HM[i-1]:0,r=ID[i+1]===id?HM[i+1]:0,u=ID[i-BW]===id?HM[i-BW]:0,d=ID[i+BW]===id?HM[i+BW]:0;
+    let nx=(l-r)*.5,ny=(u-d)*.5,nl=nx*nx+ny*ny;if(nl>.0324){nl=1/Math.sqrt(nl);nx*=nl;ny*=nl}
+    let H=h*iK[id];if(H>1)H=1;const rim=1-H,mid=H>.5?H-.5:.5-H;
+    let L=iL[id]+rim*(ny*.40+nx*.16)+(1-mid*2)*.03+BAY[(y&3)*4+(x&3)]*.10;
+    if(h<2.1&&ny+nx*.4>.3)L+=.22;                                  // light caught on the far edge
+    const p=pc+(L<.30?3:L<.62?6:L<.84?9:12);
+    // see-through: sky behind, bent by the body
+    let qx=(x-nx*6*rim+.5)|0,qy=(y-ny*6*rim+.5)|0;if(qx<0)qx=0;else if(qx>=BW)qx=BW-1;if(qy<0)qy=0;else if(qy>=BH)qy=BH-1;
+    const j=(qy*BW+qx)*3,t=.15+.10*H,v=1-t,w=t*2.2;
+    let R=PF[p]*v+back[j]*w,G=PF[p+1]*v+back[j+1]*w,B=PF[p+2]*v+back[j+2]*w;
+    const sp=-(nx*.55+ny*.83);
+    if(sp>.76&&H>.2&&H<.66){if(iB[id]?sp>.94&&H>.28&&H<.46:sp>.90&&H>.28&&H<.56){R=G=B=255}else{R=(R+255)*.5;G=(G+255)*.5;B=(B+255)*.5}}
+    out[i]=0xff000000|(B>255?255:B)<<16|(G>255?255:G)<<8|(R>255?255:R)}
+  for(const b of blobs){if(b.chain>=0||b.eat||b.y<-R0)continue;if(b.n>1)starsIn(b,b.x,b.y,b.r,b.n,.9);
+    const lk=chain.length&&b.hot<1&&b.n<2;let ox=0,oy=0;if(finger){const dx=finger.x-b.x,dy=finger.y-b.y,d=Math.hypot(dx,dy)||1;const f=Math.min(1.6,60/d);ox=dx/d*f;oy=dy/d*f}
+    face(b.x+ox+b.sx*.25,b.y+oy+b.sy*.25,b.r,b,{e1:b.e1,shut:b.blink<0,open:b.fall&&b.vy>160||Math.abs(b.v1)>9})}
+  for(const R of ropes){const s=R.s;if(s&&s.m.eat!==s)continue;const f=s?s.face:chain[0],p0=R.p[0];if(!p0)continue;
+    const cnt=s?s.m.n:chain.reduce((a,b)=>a+b.n,0);
+    if(cnt>1){const q=Math.min(cnt,40),M=R.p.length-1;for(let i=0;i<q;i++){const p=R.p[Math.round((i+.5)/q*M)];if(p){const g=i*2.4+time*2;dot(p.x+Math.cos(g)*p.r*.45,p.y+Math.sin(g)*p.r*.45,i%3?WH:[255,240,170]);if(i%2)dot(p.x+Math.cos(g)*p.r*.45+1,p.y+Math.sin(g)*p.r*.45,WH,.5)}}}
+    const one=R.live&&chain.length===1;face(p0.x,p0.y-(one?0:0),one?f.r:Math.max(11,Math.min(p0.r,17)),f,{e1:one?f.e1:.25,open:!one||still<.5,shut:0})}
+  // where it will gather: stays visible around the fingertip
+  if(chain.length>1){const e=chain[chain.length-1],n=chain.reduce((a,b)=>a+b.n,0),ok=chain.length>=MIN,P=PAL[e.c],rr=Math.max(29,sizeR(n)+4)+(ok?Math.sin(time*9)*1.3:0),q=240;
+    for(let pass=0;pass<2;pass++)for(let i=0;i<q;i++){const g=i/q*TAU+time*(ok?1.1:.3);if(ok?i%30>18:i%20>3)continue;const cx=Math.cos(g),cy=Math.sin(g);
+      if(!pass)for(let w=-2;w<=2;w++)dot(e.x+cx*(rr+w),e.y+cy*(rr+w),INK);
+      else{dot(e.x+cx*rr,e.y+cy*rr,ok?WH:P[3]);if(ok){dot(e.x+cx*(rr+1),e.y+cy*(rr+1),P[3]);dot(e.x+cx*(rr-1),e.y+cy*(rr-1),WH)}}}
+    if(ok)for(let k=0;k<4;k++){const ux=[0,1,0,-1][k],uy=[-1,0,1,0][k],z=Math.round(rr+5+Math.sin(time*9)*2);if(k&1&&(e.x+ux*(z+5)<TL+2||e.x+ux*(z+5)>TR-3))continue;
+      for(const big of[1,0])for(let a=0;a<5;a++)for(let q=-a;q<=a;q++){const X=Math.round(e.x)+ux*(z+a)+uy*q,Y=Math.round(e.y)+uy*(z+a)+ux*q;if(big)for(let j=-1;j<2;j++){dot(X+j,Y,INK);dot(X,Y+j,INK)}else dot(X,Y,WH)}}}
+  for(const r of rings){const u=r.t/.4,rr=r.b.rt+4+u*34,q=90;for(let i=0;i<q;i++){if(hash(i,r.b.id)<u*.8)continue;const g=i/q*TAU;dot(r.b.x+Math.cos(g)*rr,r.b.y+Math.sin(g)*rr,u<.4?WH:PAL[r.c][3])}}
+  for(const d of drops){const c=PAL[d.c],s=d.t/d.l<.6?2:1;for(let j=0;j<s;j++)for(let i=0;i<s;i++)dot(d.x+i,d.y+j,i||j?c[2]:c[4])}
+  if(demo&&demo.show)hand(demo.x,demo.y,demo.down);
+  fx.putImageData(img,0,0)}
+const HAND=['...##.......','..#oo#......','..#oo#......','..#oo###....','..#oo#oo##..','.##oo#oo#o#.','#o#oooooooo#','#ooooooooooo','.#ooooooooo#','..#oooooooo#','...#oooooo#.','...#oooooo#.','....######..'];
+function hand(x,y,dn){const o=dn?0:4;HAND.forEach((r,j)=>{for(let i=0;i<r.length;i++)if(r[i]!=='.')dot(x-4+i+o,y+j+o,r[i]==='#'?INK:WH,r[i]==='#'?1:.93)})}
+
+/* ---------- lettering ---------- */
+const F={A:'0E11111F111111',B:'1E11111E11111E',C:'0E11101010110E',D:'1E11111111111E',E:'1F10101E10101F',F:'1F10101E101010',G:'0E11101713110F',H:'1111111F111111',I:'0E04040404040E',J:'0702020202120C',K:'11121418141211',L:'1010101010101F',M:'111B1515111111',N:'11191513111111',O:'0E11111111110E',P:'1E11111E101010',Q:'0E11111115120D',R:'1E11111E141211',S:'0F10100E01011E',T:'1F040404040404',U:'1111111111110E',V:'11111111110A04',W:'11111115151B11',X:'11110A040A1111',Y:'11110A04040404',Z:'1F01020408101F','3':'1E01010E01011E','+':'0004041F040400','!':'04040404040004','.':'00000000000C0C',' ':'00000000000000'};
+function text(s,x,y,k,col,sh){for(const ch of s){const g=F[ch]||F[' '];for(let j=0;j<7;j++){const v=parseInt(g.substr(j*2,2),16);for(let i=0;i<5;i++)if(v>>(4-i)&1){if(sh){ux.fillStyle=sh;ux.fillRect(x+i*k+1,y+j*k+1,k,k)}ux.fillStyle=col;ux.fillRect(x+i*k,y+j*k,k,k)}}x+=6*k}}
+const tw=(s,k)=>s.length*6*k-k;let hudKey='',cue='';
+function drawHud(){const key=cue+DW;if(key===hudKey)return;hudKey=key;ux.clearRect(0,0,DW,DH);
+  const a='SLYME ',b='SNAP',c=' GALAXY',w=tw(a+b+c,1),x=Math.floor((DW-w)/2),y=Math.max(2,SY+TT-16);
+  text(a,x,y,1,'#ff5fc8','#4a1060');text(b,x+36,y,1,'#ffffff','#c43cff');text(c,x+60,y,1,'#3ff0ff','#10407a');
+  if(cue){let k=cue.length<9?2:1,yy=SY+TB+(k===2?9:12);if(yy+7*k>DH)yy=DH-7*k-1;text(cue,Math.floor((DW-tw(cue,k))/2),yy,k,k===2?'#ffffff':'#cfe6ff',k===2?'#c43cff':'#251254')}}
+
+/* ---------- opening: squish, stretch, snap in under 3 seconds ---------- */
+let demo=null;
+function longPath(){let best=[];for(const b of blobs){if(b.fall)continue;const go=(p)=>{if(p.length>best.length)best=p.slice();if(p.length>=5||best.length>=5)return;for(const o of near(p[p.length-1]))if(o.c===b.c&&!p.includes(o)){p.push(o);go(p);p.pop()}};go([b]);if(best.length>=5)break}return best}
+function startDemo(path,at){demo={path,t:-at,show:false,down:false,x:path[0].x+22,y:path[0].y+26,stage:0}}
+function tickDemo(dt){const d=demo;d.t+=dt;const t=d.t,p=d.path,a=p[0],k=p.length-1,T0=.30,T1=1.20,T2=1.72;if(t<-.2)return;d.show=t<T2+.35;
+  if(t<0){const u=(t+.2)/.2;d.x=lerp(a.x+22,a.x,u);d.y=lerp(a.y+26,a.y,u);return}
+  if(d.stage===0){d.stage=1;d.down=true;press(a.x,a.y);cue='SQUISH'}
+  if(t>=T0&&t<T2){if(cue!=='STRETCH')cue='STRETCH';const u=clamp((t-T0)/(T1-T0),0,1)*k,i=Math.min(k-1,Math.floor(u)),f=u-i;d.x=lerp(p[i].hx,p[i+1].hx,f);d.y=lerp(p[i].hy,p[i+1].hy,f);move(d.x,d.y)}
+  if(d.stage===1&&t>=T2){d.stage=2;d.down=false;drop(true);cue='SNAP!'}
+  if(t>=T2){d.x+=dt*30;d.y+=dt*60}
+  if(t>T2+1.35){demo=null;idle=0;cue='TRACE 3+ OF ONE COLOR'}}
+function stopDemo(){if(!demo)return;if(chain.length)drop(false);demo=null;if(!played)cue='TRACE 3+ OF ONE COLOR'}
+
+/* ---------- sound ---------- */
+const Snd=(()=>{let A=null,on=true,M=null,last=0;const sc=[0,3,5,7,10,12,15,17,19,22,24];
+  const go=()=>{if(!A){const C=window.AudioContext||window.webkitAudioContext;if(!C)return;A=new C();M=A.createGain();M.gain.value=.5;M.connect(A.destination)}if(A.state!=='running')A.resume().catch(()=>{})};
+  const tone=(f0,f1,d,v,ty='sine',w=0,wob=0)=>{if(!A||!on||A.state!=='running')return;const t=A.currentTime+w,o=A.createOscillator(),g=A.createGain();o.type=ty;o.frequency.setValueAtTime(f0,t);o.frequency.exponentialRampToValueAtTime(f1,t+d*.55);
+    if(wob){for(let i=1;i<6;i++)o.frequency.linearRampToValueAtTime(f1*(1+(i&1?wob:-wob)/i),t+d*(.55+i*.09))}
+    g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(v,t+.008);g.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(g);g.connect(M);o.start(t);o.stop(t+d+.02)};
+  const hz=n=>220*Math.pow(2,sc[Math.min(n,10)]/12);
+  return{go,toggle(){on=!on;return on},press:c=>tone(240,110,.16,.32),add:n=>{const f=hz(n);tone(f*.72,f*1.02,.15,.26);tone(f*2,f*2.05,.07,.05,'triangle')},back:n=>tone(hz(n+1),hz(n)*.75,.12,.18),
+    snap:(n,d)=>tone(hz(Math.min(n,8))*.7,hz(Math.min(n,8))*2.4,d,.20),land:n=>{const f=clamp(190-n*3,85,190);tone(f*1.9,f*.8,.42,.55,'sine',0,.22);tone(700,240,.06,.12,'triangle')},off:()=>tone(150,210,.14,.2,'sine',0,.1),
+    pat:v=>{if(!A||A.currentTime-last<.035)return;last=A.currentTime;tone(150+rnd(60),90,.07,Math.min(.10,v*.0002))}}})();
+const buzz=ms=>{if(!demo&&navigator.vibrate)try{navigator.vibrate(ms)}catch(e){}};
+$('snd').addEventListener('click',e=>{Snd.go();e.currentTarget.setAttribute('aria-pressed',Snd.toggle())});
+
+/* ---------- touch ---------- */
+let pid=null;
+const pos=e=>[e.clientX/SCALE-SX,e.clientY/SCALE-SY];
+document.addEventListener('pointerdown',e=>{
+  if(e.target.closest('#snd'))return;e.preventDefault();Snd.go();
+  if(e.button>0||(pid!==null&&!e.isPrimary))return;           // extra fingers are ignored
+  stopDemo();if(pid!==null)drop(true);
+  pid=e.pointerId;idle=0;const[x,y]=pos(e);press(x,y)},{passive:false});
+document.addEventListener('pointermove',e=>{if(e.pointerId!==pid)return;idle=0;
+  const L=e.getCoalescedEvents?e.getCoalescedEvents():[];for(const q of L.length?L:[e]){const[x,y]=pos(q);if(!chain.length)press(x,y);else move(x,y)}},{passive:false});
+const up=ok=>e=>{if(e.pointerId!==pid)return;if(ok&&chain.length){const[x,y]=pos(e);move(x,y)}pid=null;idle=0;drop(ok);Snd.go();if(played)cue=''};
+document.addEventListener('pointerup',up(true));document.addEventListener('pointercancel',up(false));
+for(const t of['touchstart','touchmove','touchend','gesturestart','dblclick'])document.addEventListener(t,e=>{if(!e.target.closest||!e.target.closest('#snd'))e.preventDefault()},{passive:false});
+for(const t of['contextmenu','selectstart','dragstart'])document.addEventListener(t,e=>e.preventDefault());
+addEventListener('blur',()=>{if(pid!==null){pid=null;drop(false)}});
+addEventListener('resize',resize);addEventListener('orientationchange',resize);
+
+/* ---------- loop ---------- */
+let lastT=0,acc=0;const DT=1/120;
+function tick(dt){time+=dt;
+  if(demo)tickDemo(dt);
+  else if(!played&&pid===null){idle+=dt;if(idle>IDLE_DEMO&&!snaps.length){const p=longPath();if(p.length>=MIN){startDemo(p,.2)}idle=0}}
+  acc=Math.min(acc+dt,.05);while(acc>=DT){physics(DT);acc-=DT}}
+function loop(t){const dt=Math.min(.05,(t-lastT)/1000||0);lastT=t;tick(dt);render();drawHud();requestAnimationFrame(loop)}
+fill();resize();startDemo(DEMO.map(p=>grid[p[0]][p[1]]),.35);
+requestAnimationFrame(t=>{lastT=t;loop(t)});
+</script>
+</body>
+</html>
