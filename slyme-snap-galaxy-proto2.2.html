@@ -1,0 +1,1746 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#04051a">
+<title>SLYME SNAP GALAXY</title>
+<meta name="claude:search" content="A 60-second score attack where you trace jelly slimes of one colour, let go, and watch them squish together into one big slime that pops at size 10 and sets off chains. Pixel art with neon light on a dark starry board, with a daily mode where everyone gets the same board. Chains build up in stages: edge flashes, shock rings, a galaxy-coloured wash and slow-motion stardust. A drag-to-connect matching game in the spirit of trace-and-link puzzles.">
+<style>
+html,body{margin:0;padding:0;height:100%;background:#04051a;overflow:hidden;overscroll-behavior:none}
+body{display:flex;align-items:center;justify-content:center;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+#cv{display:block;image-rendering:pixelated;image-rendering:crisp-edges;touch-action:none;cursor:pointer}
+</style>
+</head>
+<body>
+<canvas id="cv" aria-label="SLYME SNAP GALAXY game"></canvas>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const lerp = (a, b, t) => a + (b - a) * t;
+const rnd = (a, b) => a + Math.random() * (b - a);
+const rint = (a, b) => Math.floor(a + Math.random() * (b - a + 1));
+const pick = a => a[Math.floor(Math.random() * a.length)];
+const TAU = Math.PI * 2;
+function todayStr() { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+function hashStr(s) { let h = 2166136261 >>> 0; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h >>> 0; }
+function mulberry(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function hexRgb(h) { if (!h || h[0] !== '#') return [255, 255, 255]; return [parseInt(h.substr(1, 2), 16), parseInt(h.substr(3, 2), 16), parseInt(h.substr(5, 2), 16)]; }
+function rgbHex(r, g, b) { return '#' + [r, g, b].map(v => clamp(Math.round(v), 0, 255).toString(16).padStart(2, '0')).join(''); }
+const _mixCache = new Map();
+function mix(a, b, t) { t = Math.round(clamp(t, 0, 1) * 16) / 16; const k = a + b + t; let v = _mixCache.get(k); if (v) return v; const x = hexRgb(a), y = hexRgb(b); v = rgbHex(lerp(x[0], y[0], t), lerp(x[1], y[1], t), lerp(x[2], y[2], t)); _mixCache.set(k, v); return v; }
+function hsl2hex(h, s, l) { h = ((h % 360) + 360) % 360; s /= 100; l /= 100; const k = n => (n + h / 30) % 12, a = s * Math.min(l, 1 - l), f = n => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1))); return rgbHex(f(0) * 255, f(8) * 255, f(4) * 255); }
+
+
+/* ---------------- BITMAP FONT (5x7) ---------------- */
+const FONT_SRC = {
+  A: '01110,10001,10001,11111,10001,10001,10001', B: '11110,10001,10001,11110,10001,10001,11110', C: '01110,10001,10000,10000,10000,10001,01110',
+  D: '11110,10001,10001,10001,10001,10001,11110', E: '11111,10000,10000,11110,10000,10000,11111', F: '11111,10000,10000,11110,10000,10000,10000',
+  G: '01110,10001,10000,10111,10001,10001,01111', H: '10001,10001,10001,11111,10001,10001,10001', I: '01110,00100,00100,00100,00100,00100,01110',
+  J: '00111,00010,00010,00010,00010,10010,01100', K: '10001,10010,10100,11000,10100,10010,10001', L: '10000,10000,10000,10000,10000,10000,11111',
+  M: '10001,11011,10101,10101,10001,10001,10001', N: '10001,10001,11001,10101,10011,10001,10001', O: '01110,10001,10001,10001,10001,10001,01110',
+  P: '11110,10001,10001,11110,10000,10000,10000', Q: '01110,10001,10001,10001,10101,10010,01101', R: '11110,10001,10001,11110,10100,10010,10001',
+  S: '01111,10000,10000,01110,00001,00001,11110', T: '11111,00100,00100,00100,00100,00100,00100', U: '10001,10001,10001,10001,10001,10001,01110',
+  V: '10001,10001,10001,10001,10001,01010,00100', W: '10001,10001,10001,10101,10101,10101,01010', X: '10001,10001,01010,00100,01010,10001,10001',
+  Y: '10001,10001,10001,01010,00100,00100,00100', Z: '11111,00001,00010,00100,01000,10000,11111',
+  0: '01110,10001,10011,10101,11001,10001,01110', 1: '00100,01100,00100,00100,00100,00100,01110', 2: '01110,10001,00001,00010,00100,01000,11111',
+  3: '11111,00010,00100,00010,00001,10001,01110', 4: '00010,00110,01010,10010,11111,00010,00010', 5: '11111,10000,11110,00001,00001,10001,01110',
+  6: '00110,01000,10000,11110,10001,10001,01110', 7: '11111,00001,00010,00100,01000,01000,01000', 8: '01110,10001,10001,01110,10001,10001,01110',
+  9: '01110,10001,10001,01111,00001,00010,01100', '.': '00000,00000,00000,00000,00000,01100,01100', ',': '00000,00000,00000,00000,01100,00100,01000',
+  '!': '00100,00100,00100,00100,00100,00000,00100', '?': '01110,10001,00001,00010,00100,00000,00100', ':': '00000,01100,01100,00000,01100,01100,00000',
+  '-': '00000,00000,00000,11111,00000,00000,00000', '+': '00000,00100,00100,11111,00100,00100,00000', '/': '00001,00001,00010,00100,01000,10000,10000',
+  '(': '00010,00100,01000,01000,01000,00100,00010', ')': '01000,00100,00010,00010,00010,00100,01000', 'x': '00000,00000,10001,01010,00100,01010,10001',
+  '%': '11000,11001,00010,00100,01000,10011,00011', "'": '01100,00100,01000,00000,00000,00000,00000', '*': '00000,00100,10101,01110,10101,00100,00000',
+  '#': '01010,01010,11111,01010,11111,01010,01010', '<': '00010,00100,01000,10000,01000,00100,00010', '>': '01000,00100,00010,00001,00010,00100,01000',
+  '=': '00000,00000,11111,00000,11111,00000,00000', ' ': '00000,00000,00000,00000,00000,00000,00000'
+};
+const FONT = {};
+for (const k in FONT_SRC) FONT[k] = FONT_SRC[k].split(',').map(r => parseInt(r, 2));
+function textW(s, sc) { sc = sc || 1; return s.length * 6 * sc - sc; }
+// draw text on ctx c. align: 0 left,1 center,2 right. sh: shadow color
+function ptext(c, s, x, y, col, sc, align, sh) {
+  sc = sc || 1; s = String(s).toUpperCase().replace(/×/g, 'x');
+  const w = textW(s, sc);
+  x = Math.round(align === 1 ? x - w / 2 : align === 2 ? x - w : x); y = Math.round(y);
+  if (sh) { c.fillStyle = sh; drawGlyphs(c, s, x + sc, y + sc, sc); }
+  c.fillStyle = col; drawGlyphs(c, s, x, y, sc);
+}
+function drawGlyphs(c, s, x, y, sc) {
+  for (let i = 0; i < s.length; i++) {
+    const g = FONT[s[i]] || FONT[s[i].toUpperCase()] || FONT['?'];
+    const ox = x + i * 6 * sc;
+    for (let r = 0; r < 7; r++) {
+      const row = g[r]; if (!row) continue;
+      let run = -1;
+      for (let b = 0; b <= 5; b++) {
+        const on = b < 5 && (row >> (4 - b)) & 1;
+        if (on && run < 0) run = b;
+        else if (!on && run >= 0) { c.fillRect(ox + run * sc, y + r * sc, (b - run) * sc, sc); run = -1; }
+      }
+    }
+  }
+}
+
+const SPAN = [];
+function spans(r) { r = Math.max(0, Math.round(r)); if (r > 400) r = 400; let a = SPAN[r]; if (a) return a; a = []; for (let dy = -r; dy <= r; dy++) a.push(Math.floor(Math.sqrt((r + 0.5) * (r + 0.5) - dy * dy))); SPAN[r] = a; return a; }
+function fcirc(c, cx, cy, r, col) { cx = Math.round(cx); cy = Math.round(cy); r = Math.round(r); c.fillStyle = col; if (r <= 0) { c.fillRect(cx, cy, 1, 1); return; } const a = spans(r); for (let i = 0; i < a.length; i++) { const w = a[i]; c.fillRect(cx - w, cy - r + i, w * 2 + 1, 1); } }
+function ringPx(c, cx, cy, r, col, th, wob, t) {
+  cx = Math.round(cx); cy = Math.round(cy); c.fillStyle = col; th = th || 1;
+  const n = Math.max(12, Math.min(900, Math.ceil(TAU * r * 1.15)));
+  for (let k = 0; k < th; k++) { const rr = r - k; if (rr < 0.5) break;
+    for (let i = 0; i < n; i++) { const a = i / n * TAU, w = wob ? 1 + wob * Math.sin(a * 4 + t * 7) : 1; c.fillRect(Math.round(cx + Math.cos(a) * rr * w), Math.round(cy + Math.sin(a) * rr * w), 1, 1); } }
+}
+// slime body silhouette half width; ny from -1 (top) to 0.8 (bottom)
+function blobHW(ny) { if (ny < -1 || ny > 0.8) return -1; return ny <= 0 ? Math.sqrt(1 - ny * ny) * (1 + 0.06 * (1 + ny)) : 1.06 * Math.sqrt(Math.max(0, 1 - (ny / 0.8) * (ny / 0.8))); }
+// v4.2: every playable slyme shares one standard form (the GALAXY SLYME master art):
+// a dome body with a small soft tip, big dark eyes, a wide grin with a galaxy swirl inside,
+// small hands, little feet and glossy jelly. Variants change only colour and pattern.
+function slymeHW(ny) { // half width of the dome, ny from -0.92 (top) to 0.78 (bottom)
+  if (ny < -0.92 || ny > 0.78) return -1;
+  if (ny <= 0.25) { const q = (ny - 0.25) / 1.17; return 1.06 * Math.sqrt(Math.max(0, 1 - q * q)); }
+  const q = (ny - 0.25) / 0.53; return 1.06 * Math.pow(Math.max(0, 1 - q * q * q * q), 0.25);
+}
+function slymeIn(nx, ny) {
+  const hw = slymeHW(ny); if (hw >= 0 && Math.abs(nx) <= hw) return true;
+  if (ny >= -1.3 && ny < -0.55) { const k = (ny + 1.3) / 0.75, tw = 0.36 * Math.pow(k, 1.55), sh = 0.09 * (1 - k); return Math.abs(nx - sh) <= tw; }
+  return false;
+}
+const SPARK = [[-0.62, 0.05], [0.66, -0.3], [0.2, 0.62], [-0.3, -0.72], [0.78, 0.25], [-0.78, 0.38], [0.5, -0.66], [-0.5, 0.6]];
+const CRATER = [[0.64, -0.6, 0.12], [-0.76, 0.1, 0.11], [0.78, 0.3, 0.1], [-0.24, -0.78, 0.09]];
+function runDraw(c, runs) { for (let i = 0; i < runs.length; i += 4) { c.fillStyle = runs[i + 3]; c.fillRect(runs[i], runs[i + 1], runs[i + 2], 1); } }
+
+/* ---- the slyme (player / characters) ---- */
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+const BAY = BAYER.map(v => v / 16 - 0.5);
+function lum(hex) { const c = hexRgb(hex); return (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) / 255; }
+function slimeRamp(ch) {
+  if (ch._ramp) return ch._ramp;
+  const line = ch.line === 'neon' ? '#2a1c5e' : ch.line;
+  return (ch._ramp = {
+    deep: mix(ch.shade, line, 0.42), shade: ch.shade, mid: mix(ch.shade, ch.body, 0.5), body: ch.body,
+    lite: mix(ch.body, ch.hi, 0.55), hi: ch.hi, rim: mix(ch.body, '#d2fcff', 0.5),
+    speck: mix(ch.body, '#ffffff', 0.7), speckD: mix(ch.shade, '#dffbff', 0.55), hand: mix(ch.body, ch.hi, 0.35),
+    pc: ch.pc || ch.shade, pcL: mix(ch.pc || ch.shade, '#ffffff', 0.35), dark: lum(ch.body) < 0.36,
+    lower: mix(ch.body, ch.pc || ch.shade, 0.35)
+  });
+}
+// pattern marks (positions in body units; kept away from the eyes and the grin)
+const PAT_POS = { star: [[-0.74, 0.04, 0.15], [0.76, 0.02, 0.15], [-0.42, -0.74, 0.1], [0.5, -0.64, 0.085]],
+  heart: [[-0.74, 0.06, 0.15], [0.76, 0.04, 0.15]],
+  drop: [[-0.76, -0.04, 0.1], [0.78, -0.1, 0.09], [-0.46, -0.72, 0.07], [0.6, 0.52, 0.075], [-0.62, 0.52, 0.07]],
+  bubble: [[-0.62, 0.0, 0.1], [0.66, 0.37, 0.085], [-0.28, 0.66, 0.075], [0.4, 0.19, 0.06], [-0.74, 0.53, 0.07], [0.74, 0.79, 0.065], [0.12, 0.45, 0.05]] };
+let AUR_COLS = null;
+function inStar(dx, dy, r) { const d = Math.sqrt(dx * dx + dy * dy) / r; if (d > 1.02) return false; const th = Math.atan2(dx, -dy); return d <= 0.5 + 0.52 * Math.pow(Math.abs(Math.cos(2.5 * th)), 1.5); }
+function inHeart(dx, dy, r) { const X = dx / r * 1.15, Y = (-dy / r + 0.15) * 1.15; const a = X * X + Y * Y - 1; return a * a * a - X * X * Y * Y * Y <= 0; }
+function inDrop(dx, dy, r) { if (dx * dx + dy * dy <= r * r) return true; return dy < 0 && dy > -r * 1.9 && Math.abs(dx) <= r * (1 + dy / (r * 1.9)); }
+function patCol(ch, RP, col, nx, ny, px, py, Rx, Ry, t) {
+  const pat = ch.pat;
+  if (pat === 'star' || pat === 'heart' || pat === 'drop') {
+    if (pat === 'drop' && ny > 0.36) col = RP.lower;
+    const f = pat === 'star' ? inStar : pat === 'heart' ? inHeart : inDrop;
+    for (const q of PAT_POS[pat]) { const dx = nx - q[0], dy = ny - q[1]; if (Math.abs(dx) < q[2] * 1.3 && Math.abs(dy) < q[2] * 1.9 && f(dx, dy, q[2])) return (dx + dy < -q[2] * 0.45) ? RP.pcL : RP.pc; }
+  } else if (pat === 'bubble') {
+    const P = PAT_POS.bubble;
+    for (let i = 0; i < P.length; i++) { const q = P[i], by = 0.72 - ((t * 0.16 + q[1]) % 1) * 1.5, rr = q[2] * Rx; const d = Math.hypot(px - q[0] * Rx, py - by * Ry); if (d < rr + 0.5) return d > rr - 0.75 ? '#ffffff' : RP.lite; }
+  } else if (pat === 'aurora') {
+    if (!AUR_COLS) AUR_COLS = [150, 165, 180, 200, 250, 280, 300, 320].map(h => hsl2hex(h, 85, 74));
+    const w = Math.sin(nx * 5.2 + t * 1.6 + Math.sin(ny * 3 - t) * 1.2);
+    if (ny < 0.5 && w > 0.15) { const k = clamp(Math.floor((0.5 + 0.5 * Math.sin(nx * 2.3 - t * 0.7 + ny)) * 8), 0, 7); col = mix(col, AUR_COLS[k], w > 0.6 ? 0.55 : 0.35); }
+  } else if (pat === 'gold') {
+    const s = ((nx + ny) * 2.6 - t * 1.1) % 2.2; if (s > 0 && s < 0.16) col = RP.lite;
+    const hs = (Math.imul(px + 51, 73856093) ^ Math.imul(py + 37, 19349663)) >>> 0; if (hs % 41 === 0 && ((hs >>> 7) + Math.floor(t * 3)) % 3 === 0) col = '#ffffff';
+  }
+  return col;
+}
+function fellipse(c, cx, cy, rx, ry, col) {
+  c.fillStyle = col; const r = Math.max(0, Math.round(ry));
+  for (let y = -r; y <= r; y++) { const w = Math.floor(rx * Math.sqrt(Math.max(0, 1 - (y / (ry + 0.35)) ** 2)) + 0.4); c.fillRect(Math.round(cx) - w, Math.round(cy) + y, w * 2 + 1, 1); }
+}
+function sparkle(c, x, y, s, col, core) {
+  x = Math.round(x); y = Math.round(y); s = Math.max(1, Math.round(s));
+  c.fillStyle = col; c.fillRect(x - s, y, s * 2 + 1, 1); c.fillRect(x, y - s, 1, s * 2 + 1);
+  if (s >= 2) { c.fillRect(x - 1, y - 1, 3, 3); }
+  c.fillStyle = core || '#ffffff'; c.fillRect(x, y, 1, 1);
+}
+function drawSlime(c, ch, cx, cy, R, o) {
+  o = o || {};
+  const t = o.t || 0, form = o.form == null ? -1 : o.form, sil = o.sil;
+  R = Math.max(3, R);
+  const sx = o.sx || 1, sy = o.sy || 1, Rx = R * sx, Ry = R * sy, rip = o.rip || 0;
+  cx = Math.round(cx); cy = Math.round(cy);
+  const ext = form === 2 ? 5 : 2;
+  const bx = Math.ceil(Rx * 1.34) + ext, top = Math.ceil(Ry * 1.34) + ext, bot = Math.ceil(Ry * 0.82) + 2;
+  const RP = slimeRamp(ch);
+  const body = sil ? '#0a0d22' : ch.body, shade = sil ? '#0a0d22' : ch.shade, hi = sil ? '#0a0d22' : ch.hi;
+  const neon = ch.line === 'neon';
+  const lineCol = sil ? '#34406e' : neon ? null : ch.line;
+  const formLight = form >= 4 ? 0.35 : form === 2 ? 0.15 : 0;
+  const detail = R >= 6, specks = R >= 7, gloss2 = R >= 9, patOn = R >= 6 && ch.pat && !sil;
+  // soft glow puddle under the slyme (menus)
+  if (o.puddle && !sil) { const ga0 = c.globalAlpha; c.globalAlpha = ga0 * 0.28; fellipse(c, cx, cy + Math.round(0.86 * Ry), Rx * 1.25, Math.max(1, Ry * 0.2), '#8a3cff'); c.globalAlpha = ga0 * 0.4; fellipse(c, cx, cy + Math.round(0.86 * Ry), Rx * 0.95, Math.max(1, Ry * 0.12), '#d04aff'); c.globalAlpha = ga0; }
+  // ring behind
+  if ((ch.ring || form === 1) && !sil) drawRing(c, cx, cy + Math.round(R * 0.1), R, t, ch.ring ? '#f2d49a' : '#8ff3ff', ch.ring ? '#b8915a' : '#4aa6d6', false);
+  const bodyRuns = [], lineRuns = [], fireRuns = [];
+  const k1 = (R + 1) / R, k2 = (R + 2.2) / R, k3 = (R + 4) / R;
+  const rimK = 1 + 1.2 / Math.max(4, R);
+  for (let py = -top; py <= bot; py++) {
+    let bCol = null, bStart = 0, lCol = null, lStart = 0, fCol = null, fStart = 0;
+    const nyb = py / Ry;
+    const wrow = 1 + rip * 0.13 * Math.sin(nyb * 5.5 - t * 15);
+    const brow = (py & 3) * 4;
+    for (let px = -bx; px <= bx + 1; px++) {
+      let bc = null, lc = null, fc = null;
+      if (px <= bx) {
+        const nx = px / (Rx * wrow), ny = nyb;
+        if (slymeIn(nx, ny)) {
+          if (sil) bc = body;
+          else {
+            let col;
+            const d2 = nx * nx + (ny - 0.05) * (ny - 0.05), d = Math.sqrt(d2);
+            if (ch.holo) { col = hsl2hex(px * 11 + py * 7 + t * 160, 75, 80); if (ny > 0.38) col = hsl2hex(px * 11 + py * 7 + t * 160, 60, 66); }
+            else {
+              // soft light from the upper left, darker toward the rim, ordered dithering between tones
+              const l = -0.5 * nx - 0.78 * ny;
+              const v = 0.56 + 0.4 * l - 0.32 * Math.max(0, d2 - 0.46) + BAY[brow + (px & 3)] * (detail ? 0.16 : 0.06);
+              col = v < 0.1 ? RP.deep : v < 0.3 ? shade : v < 0.46 ? RP.mid : v < 0.88 ? body : RP.lite;
+            }
+            if (patOn) col = patCol(ch, RP, col, nx, ny, px, py, Rx, Ry, t);
+            if (form === 0) { for (const cr of CRATER) { const ddx = nx - cr[0], ddy = ny - cr[1], dd = ddx * ddx + ddy * ddy, r2 = cr[2] * cr[2]; if (dd < r2) { col = mix(shade, '#1a2a5a', 0.3); if (ddy < -cr[2] * 0.4) col = mix(col, '#ffffff', 0.15); } } }
+            else if (form === 1) { if ((Math.floor((ny + 1.2) * 4.2) & 1) === 1) col = mix(col, ch.dark ? '#7a6ac0' : '#2a3a8a', 0.22); }
+            else if (form === 2) { col = mix(col, '#fff2a8', 0.18 + 0.12 * Math.sin(t * 9 + px * 0.7 + py)); }
+            else if (form >= 3) {
+              const th = Math.atan2(ny, nx), sw = Math.sin(th * 2 + d * 7.5 - t * 2.4);
+              const lim = form >= 4 ? 1.2 : 0.74, thr = form >= 4 ? 0.3 : 0.55;
+              if (d < lim && sw > thr && (ny < -0.62 || ny > 0.5 || Math.abs(nx) > 0.58)) col = mix(form >= 4 ? '#ffffff' : '#c78bff', '#ff7ad9', d);
+            }
+            if (formLight) col = mix(col, '#ffffff', formLight * (0.6 + 0.4 * Math.sin(t * 6)));
+            // reflected light on the lower right rim
+            if (detail && !ch.holo && nx * 0.55 + ny * 0.7 > 0.3 && !slymeIn(nx * rimK, ny * rimK)) col = RP.rim;
+            // gloss: big soft highlight upper left + bright core + a small one on the right
+            const gx = (nx + 0.5) / 0.24, gy = (ny + 0.5) / 0.14, gq = gx * gx + gy * gy;
+            if (gq < 1) col = hi;
+            else if (detail && gq < 2.6 && BAY[brow + (px & 3)] < (2.6 - gq) / 1.6 - 0.5) col = RP.lite;
+            if (gloss2 && ((nx + 0.56) / 0.09) ** 2 + ((ny + 0.53) / 0.06) ** 2 < 1) col = '#ffffff';
+            if (gloss2 && ((nx - 0.62) / 0.07) ** 2 + ((ny + 0.42) / 0.05) ** 2 < 1) col = '#ffffff';
+            if (gloss2 && ((nx + 0.06) / 0.05) ** 2 + ((ny + 1.0) / 0.05) ** 2 < 1) col = RP.lite;
+            // stardust sealed in the jelly
+            if (specks && d < 0.95) { const hs = (Math.imul(px + 97, 73856093) ^ Math.imul(py + 89, 19349663)) >>> 0; if (hs % 89 === 0 && ((hs >>> 9) + Math.floor(t * 2.2)) % 4 !== 0) col = ny > 0.25 ? RP.speckD : RP.speck; }
+            if (R >= 6) for (let i = 0; i < SPARK.length; i++) { const sp = SPARK[i]; if (px === Math.round(sp[0] * Rx) && py === Math.round(sp[1] * Ry) && Math.sin(t * 4.3 + i * 2.1) > 0.25) col = (i & 1) ? '#ffffff' : '#bff8ff'; }
+            if (ch.dark && Math.sin(px * 12.9 + py * 78.2) > 0.985 + 0.01 * Math.sin(t * 3 + px)) col = '#c9a8ff';
+            bc = col;
+          }
+        } else if (slymeIn(nx / k1, ny / k1)) {
+          lc = neon ? (Math.sin(t * 3 + py * 0.3) > 0 ? (py < 0 ? '#5ff6ff' : '#ff4fd8') : (py < 0 ? '#ff4fd8' : '#5ff6ff')) : lineCol;
+        } else if (form === 2 && !sil && ny < 0.5) {
+          const f = Math.sin(px * 1.7 + t * 13) * 0.5 + Math.sin(px * 0.9 - t * 7.3 + py * 0.6) * 0.5;
+          if (slymeIn(nx / k2, ny / k2) && f > -0.35) fc = f > 0.3 ? '#ffe680' : '#ffaa44';
+          else if (slymeIn(nx / k3, ny / k3) && f > 0.45) fc = '#ff7a3a';
+        } else if (neon && !sil && slymeIn(nx / k2, ny / k2)) fc = py < 0 ? '#1d6a8a' : '#7a2a7a';
+      }
+      if (bc !== bCol) { if (bCol) bodyRuns.push(cx + bStart, cy + py, px - bStart, bCol); bCol = bc; bStart = px; }
+      if (lc !== lCol) { if (lCol) lineRuns.push(cx + lStart, cy + py, px - lStart, lCol); lCol = lc; lStart = px; }
+      if (fc !== fCol) { if (fCol) fireRuns.push(cx + fStart, cy + py, px - fStart, fCol); fCol = fc; fStart = px; }
+    }
+  }
+  const ga = c.globalAlpha;
+  if (fireRuns.length) { c.globalAlpha = ga * 0.85; runDraw(c, fireRuns); }
+  c.globalAlpha = ga; runDraw(c, lineRuns);
+  c.globalAlpha = ga * (o.alpha || 1); runDraw(c, bodyRuns);
+  c.globalAlpha = ga;
+  const outl = neon ? '#5ff6ff' : sil ? '#34406e' : ch.line;
+  // little feet (in front, like the master art)
+  if (R >= 5) {
+    const frx = Math.max(1.5, 0.2 * Rx), fry = Math.max(1, 0.12 * Ry), fy = cy + Math.round(0.72 * Ry);
+    for (const s of [-1, 1]) {
+      const fx = cx + s * Math.round(0.42 * Rx);
+      fellipse(c, fx, fy, frx + 1, fry + 1, outl);
+      fellipse(c, fx, fy, frx, fry, sil ? body : ch.holo ? hsl2hex(t * 160 + s * 60, 70, 76) : RP.mid);
+      if (!sil && fry >= 2) { fellipse(c, fx - Math.round(frx * 0.25), fy - Math.round(fry * 0.35), Math.max(0.6, frx * 0.45), Math.max(0.5, fry * 0.3), RP.lite); }
+    }
+  }
+  if (sil) { if (o.q) ptext(c, '?', cx, cy - 3, '#56609e', Math.max(1, Math.floor(R / 7)), 1); return; }
+  // small hands on both sides, with a tiny highlight
+  const hr = Math.max(1, Math.round(R * 0.14)), hyN = 0.24;
+  const hy = Math.round(R * hyN * sy + Math.sin(t * 4) * 0.6);
+  const hx = slymeHW(hyN) * Rx * (1 + rip * 0.13 * Math.sin(hyN * 5.5 - t * 15)) + hr * 0.35;
+  for (const s of [-1, 1]) {
+    const x = cx + s * Math.round(hx + (o.mouth || 0) * 0.8), y = cy + hy - (s > 0 ? Math.round(Math.sin(t * 4 + 1) * 0.6) : 0);
+    fcirc(c, x, y, hr + 1, outl);
+    fcirc(c, x, y, hr, ch.holo ? hsl2hex(t * 160 + s * 40, 75, 82) : ch.body);
+    if (hr >= 2 && !ch.holo) { c.fillStyle = RP.shade; c.fillRect(x - hr + 1, y + hr - 1, hr * 2 - 1, 1); c.fillStyle = RP.hi; c.fillRect(x - Math.round(hr * 0.5), y - Math.round(hr * 0.5), Math.max(1, Math.round(hr * 0.5)), 1); }
+  }
+  // eyes: big dark ovals with a sparkle (rimmed on dark bodies so they stay readable)
+  const blink = o.blink ? 0.15 : 1;
+  const ex = Math.max(2, Math.round(0.31 * Rx)), ey = Math.round(-0.5 * Ry + (o.ly || 0) * R * 0.05);
+  const erx = Math.max(0.6, 0.1 * Rx), ery = Math.max(1, 0.12 * Ry) * blink;
+  for (const s of [-1, 1]) {
+    const ecx = cx + s * ex + Math.round((o.lx || 0) * R * 0.06), ecy = cy + ey;
+    if (RP.dark) fellipse(c, ecx, ecy, erx + 1, ery + 1, RP.hi);
+    fellipse(c, ecx, ecy, erx, ery, '#0b0a1e');
+    if (blink === 1 && ery >= 2.2) { c.fillStyle = '#ffffff'; const gs = Math.max(1, Math.round(erx * 0.45)); c.fillRect(ecx - Math.round(erx * 0.45), ecy - Math.round(ery * 0.5), gs, gs); if (ery >= 4) c.fillRect(ecx + Math.round(erx * 0.35), ecy + Math.round(ery * 0.35), 1, 1); }
+  }
+  // the grin: wide smile with the galaxy swirl inside
+  const mo = o.mouth || 0;
+  drawGrin(c, cx, cy + Math.round(-0.16 * Ry), 0.48 * Rx * (1 + mo * 0.12), 0.5 * Ry * (1 + mo * 0.6), t, ch.line === 'neon' ? '#1a0e3a' : mix(ch.line, '#0a0620', 0.55));
+  // a twinkle on the tip of the head
+  if (R >= 7) { const tw = Math.sin(t * 3.1); if (tw > -0.3) sparkle(c, cx + Math.round(0.14 * Rx), cy - Math.round(1.24 * Ry), Math.max(1, R * (tw > 0.5 ? 0.13 : 0.08)), ch.pat === 'star' ? '#ffd76a' : '#e8fdff'); }
+}
+// grin: (cx, top) is the middle of the upper lip, hw half width, dep depth
+function drawGrin(c, cx, top, hw, dep, t, lineCol) {
+  if (hw < 2.6) { c.fillStyle = '#120a34'; c.fillRect(cx - 1, top + 1, 3, 1); c.fillStyle = '#ff6ad2'; c.fillRect(cx, top + 1, 1, 1); return; }
+  const H = Math.ceil(dep), Wd = Math.ceil(hw), up = Math.ceil(dep * 0.2);
+  const ins = (x, y) => { const u = x / hw; if (u < -1 || u > 1) return false; const v = y / dep; return v >= -0.2 * Math.pow(Math.abs(u), 5) && v <= Math.pow(Math.max(0, 1 - u * u), 0.55); };
+  // swirl centre and radius
+  const scy = dep * 0.5, srx = hw * 0.62, sry = dep * 0.42;
+  for (let y = -up - 1; y <= H + 1; y++) for (let x = -Wd - 1; x <= Wd + 1; x++) {
+    if (ins(x, y)) {
+      let col = '#0c0628';
+      const qx = x / srx, qy = (y - scy) / sry, dd = Math.sqrt(qx * qx + qy * qy);
+      if (dd < 1.05) {
+        const a = Math.atan2(qy, qx) / TAU, v = ((a * 2 + dd * 1.4 - t * 0.7) % 1 + 1) % 1;
+        if (v < 0.38) col = dd < 0.26 ? '#fff2fb' : dd < 0.5 ? '#ff8ade' : dd < 0.78 ? '#b45cff' : '#4a6cff';
+        else if (v < 0.5) col = '#3a1f7a';
+        else if (dd < 0.2) col = '#ffd6f5';
+        else col = '#1a0e48';
+      } else if (((x * 7 + y * 13 + Math.floor(t * 3)) & 15) === 0) col = (x + y) & 1 ? '#ffffff' : '#ff9ae6';
+      else if (((x * 5 + y * 11) & 31) === 3) col = '#2a1a6a';
+      c.fillStyle = col; c.fillRect(cx + x, top + y, 1, 1);
+    } else if (ins(x + 1, y) || ins(x - 1, y) || ins(x, y + 1) || ins(x, y - 1)) { c.fillStyle = lineCol; c.fillRect(cx + x, top + y, 1, 1); }
+  }
+  if (hw >= 6) { sparkle(c, cx - Math.round(hw * 0.58), top + Math.round(dep * 0.16), 1, '#ffd76a'); sparkle(c, cx + Math.round(hw * 0.6), top + Math.round(dep * 0.2), Math.sin(t * 4) > 0 ? 1 : 0, '#ff9ae6'); }
+}
+// kept for small icons that still use the old round swirl
+function drawSwirl(c, cx, cy, mr, t) {
+  const r = Math.round(mr);
+  if (r <= 1) { c.fillStyle = '#120a34'; c.fillRect(cx - 1, cy, 3, 1); c.fillStyle = '#ff6ad2'; c.fillRect(cx, cy, 1, 1); return; }
+  fcirc(c, cx, cy, r, '#0c0628');
+  for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) {
+    const d = Math.sqrt(x * x + y * y); if (d > r + 0.3) continue;
+    const dd = d / r, a = Math.atan2(y, x) / TAU;
+    const v = ((a * 2 + dd * 1.4 - t * 0.7) % 1 + 1) % 1;
+    if (v < 0.36) { c.fillStyle = dd < 0.3 ? '#e8fdff' : dd < 0.55 ? '#8ff3ff' : dd < 0.8 ? '#ff6ad2' : '#8a5bff'; c.fillRect(cx + x, cy + y, 1, 1); }
+  }
+  c.fillStyle = '#ffffff'; c.fillRect(cx, cy, 1, 1);
+}
+
+function drawRing(c, cx, cy, R, t, c1, c2, front) {
+  const rx = R * 1.62, ry = R * 0.36, n = Math.ceil(rx * 7);
+  for (let i = 0; i < n; i++) {
+    const a = i / n * TAU, sy = Math.sin(a);
+    if (front ? sy < 0 : sy >= 0) continue; // back = upper half (sin<0)… front = lower half
+    const x = Math.round(cx + Math.cos(a) * rx), y = Math.round(cy - sy * ry * -1);
+    c.fillStyle = (i + Math.floor(t * 8)) % 9 === 0 ? '#ffffff' : c1; c.fillRect(x, y, 1, 1);
+    c.fillStyle = c2; c.fillRect(x, y + 1, 1, 1);
+  }
+}
+function drawSlimeFull(c, ch, cx, cy, R, o) {
+  drawSlime(c, ch, cx, cy, R, o);
+  o = o || {};
+  if ((ch.ring || o.form === 1) && !o.sil) drawRing(c, cx, Math.round(cy) + Math.round(R * 0.08), R, o.t || 0, ch.ring ? '#f2d49a' : '#8ff3ff', ch.ring ? '#b8915a' : '#4aa6d6', true);
+}
+
+/* ============================================================
+   SLYME SNAP GALAXY  PROTOTYPE 2.2  (60-second score attack, prototype-1 body feel, chain effects)
+   (C) 2026 GALAXY SLYME FROM HOSHIKUZU STATION
+   ============================================================ */
+
+/* ---------------- CONSTANTS ---------------- */
+const W = 216, H = 384;
+const N = 6, C = 32, BX = 12, BY = 104, BW = N * C;
+const R1 = 17.5;                // radius of a normal slime (MASS 1): a bit wider than a cell, so neighbours press together
+// from prototype 1: bodies spring to their cell, push each other, and the traced chain becomes one stretchy body
+const HOME_K = 170, PUSH_K = 430, DAMP = 9, CONTACT = 0.96;
+const SAG_WAIT = 0.12, SAG_TIME = 0.85, SAG_ALL = 12, SAG_SEG = 5;   // droop while the finger rests
+const SNAP_BASE = 0.20, SNAP_PER = 0.018, SNAP_CAP = 0.38;          // seconds to shrink into one
+const GAME_TIME = 60;
+const SINK = { x: 108, y: 70 }; // the galaxy that swallows popped slimes
+const CAUGHT_NORMAL_PTS = 0;    // a caught normal slime turns into dots of light; the score table gives it no points
+
+const COLS = [
+  { n: 'CYAN', body: '#7fd8ff', shade: '#4fa9e2', hi: '#d4f7ff', line: '#1f4f7c', neon: '#5ff6ff' },
+  { n: 'PINK', body: '#ff9fd8', shade: '#e06fb4', hi: '#ffe0f3', line: '#6a2456', neon: '#ff5fd0' },
+  { n: 'MINT', body: '#92f5ca', shade: '#4fcf98', hi: '#e0fff0', line: '#1d5e4a', neon: '#5fffb0' },
+  { n: 'GOLD', body: '#ffe27a', shade: '#e0b440', hi: '#fff6cf', line: '#6e5418', neon: '#ffe45f' },
+  { n: 'GRAPE', body: '#b996ff', shade: '#8a64de', hi: '#ebdcff', line: '#3d2c7e', neon: '#b07bff' },
+];
+const PAL = COLS.map(c => {
+  const r = h => hexRgb(h);
+  return {
+    deep: r(mix(c.shade, c.line, 0.42)), shade: r(c.shade), mid: r(mix(c.shade, c.body, 0.5)), body: r(c.body),
+    lite: r(mix(c.body, c.hi, 0.55)), hi: r(c.hi), rim: r(mix(c.body, '#d2fcff', 0.5)), line: r(c.line),
+    neon: r(c.neon), speck: r(mix(c.body, '#ffffff', 0.72)), white: [255, 255, 255]
+  };
+});
+const MASCOT = { id: 'galaxy', body: '#7fd8ff', shade: '#4fa9e2', hi: '#d4f7ff', line: '#1f6f7c' };
+
+/* ---------------- SCORE (fixed table from the brief) ---------------- */
+function sizeMult(m) { return m >= 10 ? 10 : m >= 6 ? 3 : m >= 4 ? 2 : m >= 3 ? 1.5 : 0; }
+function chainMult(k) { return Math.min(Math.max(1, k), 5); }
+function moveScore(m, k) { return Math.round(m * 100 * sizeMult(m) * chainMult(k)); }
+function popRadius(m) { return m >= 20 ? 3 : m >= 15 ? 2 : 1; }
+function slimeR(m) { return R1 * (1 + 0.17 * Math.pow(Math.max(0, m - 1), 0.55)); }
+const fmt = n => Math.round(n).toLocaleString('en-US');
+
+/* ---------------- SAVE ---------------- */
+const SKEY = 'slymeSnapGalaxy_p2';
+let SV = { best: 0, daily: { date: '', best: 0 }, sound: true, music: true, seenHow: false };
+try { const s = JSON.parse(localStorage.getItem(SKEY) || 'null'); if (s) SV = Object.assign(SV, s); } catch (e) { }
+function save() { try { localStorage.setItem(SKEY, JSON.stringify(SV)); } catch (e) { } }
+function jstDate() { const d = new Date(Date.now() + 9 * 3600e3); return d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0') + '-' + String(d.getUTCDate()).padStart(2, '0'); }
+
+/* ---------------- CANVAS ---------------- */
+const cv = $('cv'), ctx = cv.getContext('2d', { alpha: false });
+cv.width = W; cv.height = H; ctx.imageSmoothingEnabled = false;
+function fit() {
+  const s = Math.min(window.innerWidth / W, window.innerHeight / H);
+  const sc = s >= 2 ? Math.floor(s * 2) / 2 : s;
+  cv.style.width = Math.floor(W * sc) + 'px'; cv.style.height = Math.floor(H * sc) + 'px';
+}
+window.addEventListener('resize', fit); fit();
+function mkCanvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); x.imageSmoothingEnabled = false; return [c, x]; }
+
+/* ---------------- AUDIO (all generated) ---------------- */
+// v2.2: master -> limiter -> speakers; effects (AU.sfx) and music (AU.bgm) on their own buses
+const AU = { ctx: null, out: null, sfx: null, bgm: null, noise: null, lastLand: 0, popT: [] };
+function auUnlock() {
+  if (AU.ctx) { if (AU.ctx.state === 'suspended') AU.ctx.resume(); return; }
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+    AU.ctx = new AC(); AU.out = AU.ctx.createGain(); AU.out.gain.value = 0.5;
+    let dest = AU.ctx.destination;
+    try { const cp = AU.ctx.createDynamicsCompressor(); cp.threshold.value = -14; cp.knee.value = 10; cp.ratio.value = 6; cp.attack.value = 0.003; cp.release.value = 0.18; cp.connect(dest); dest = cp; } catch (e) { }
+    AU.out.connect(dest);
+    AU.sfx = AU.ctx.createGain(); AU.sfx.gain.value = 1; AU.sfx.connect(AU.out);
+    AU.bgm = AU.ctx.createGain(); AU.bgm.gain.value = 0; AU.bgm.connect(AU.out);
+    const len = AU.ctx.sampleRate * 0.5, b = AU.ctx.createBuffer(1, len, AU.ctx.sampleRate), d = b.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    AU.noise = b;
+  } catch (e) { AU.ctx = null; }
+}
+function tone(f, dur, type, vol, f2, delay) {
+  if (!AU.ctx || !SV.sound) return;
+  const t = AU.ctx.currentTime + (delay || 0), o = AU.ctx.createOscillator(), g = AU.ctx.createGain();
+  o.type = type || 'sine'; o.frequency.setValueAtTime(f, t); if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + dur);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.008); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g); g.connect(AU.sfx || AU.out); o.start(t); o.stop(t + dur + 0.02);
+}
+function noiseHit(dur, vol, freq, q, delay) {
+  if (!AU.ctx || !SV.sound) return;
+  const t = AU.ctx.currentTime + (delay || 0), s = AU.ctx.createBufferSource(), f = AU.ctx.createBiquadFilter(), g = AU.ctx.createGain();
+  s.buffer = AU.noise; f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = q || 1;
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  s.connect(f); f.connect(g); g.connect(AU.sfx || AU.out); s.start(t); s.stop(t + dur + 0.02);
+}
+const PENTA = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24, 26, 28, 31, 33, 36];
+const CHAIN_STEP = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24];   // semitones per chain depth (1 = first pop)
+const SFX = {
+  add(n) { const f = 392 * Math.pow(2, PENTA[Math.min(n, PENTA.length - 1)] / 12); tone(f, 0.09, 'sine', 0.16, f * 1.25); tone(f * 2, 0.05, 'triangle', 0.04); },
+  back() { tone(300, 0.07, 'sine', 0.1, 220); },
+  nope() { tone(220, 0.09, 'sine', 0.14, 300); tone(300, 0.12, 'sine', 0.1, 170, 0.08); },
+  absorb(i) { tone(520 + i * 40, 0.06, 'sine', 0.12, 260 + i * 20); noiseHit(0.05, 0.05, 900, 3); },
+  merge(m) { const f = 160 + Math.min(m, 20) * 6; tone(f * 2, 0.18, 'sine', 0.2, f); tone(f * 3, 0.1, 'triangle', 0.05, f * 1.5, 0.02); },
+  pop(depth, m) {
+    // many slimes can pop in the same instant: play at most 4 full pops per 60 ms, the rest as a light tick
+    const now = AU.ctx ? AU.ctx.currentTime : 0; AU.popT = AU.popT.filter(t => now - t < 0.06);
+    const p = Math.pow(2, CHAIN_STEP[Math.min(depth - 1, CHAIN_STEP.length - 1)] / 12);
+    if (AU.popT.length >= 4) { tone(660 * p, 0.06, 'triangle', 0.04); return; }
+    AU.popT.push(now);
+    const heavy = clamp((m - 3) / 17, 0, 1);                       // 0 at MASS 3, 1 at MASS 20+
+    noiseHit(0.28 + heavy * 0.22, 0.32, (1700 - heavy * 800) * p, 0.7);
+    tone(140 * p * (1 - heavy * 0.42), 0.24 + heavy * 0.22, 'sine', 0.34 + heavy * 0.06, 42);
+    if (m >= 15) { tone(62, 0.42, 'sine', 0.26, 34); noiseHit(0.4, 0.14, 220, 0.6, 0.01); }
+    [0, 4, 7, 12].forEach((s, i) => tone(660 * p * Math.pow(2, s / 12), 0.12, 'triangle', 0.07, null, 0.04 + i * 0.035));
+  },
+  // chain stage stingers (once per new chain depth)
+  chain(d) {
+    const p = Math.pow(2, CHAIN_STEP[Math.min(d - 1, CHAIN_STEP.length - 1)] / 12);
+    if (d === 2) { tone(1568 * p, 0.08, 'triangle', 0.06); tone(2093 * p, 0.1, 'triangle', 0.05, null, 0.05); }
+    else if (d === 3) { noiseHit(0.36, 0.3, 260, 0.8); tone(96, 0.32, 'sine', 0.32, 38); tone(1760 * p, 0.12, 'triangle', 0.05, null, 0.03); }
+    else if (d === 4) { tone(260, 0.42, 'sawtooth', 0.045, 1300); [0, 4, 7, 11, 14].forEach((s, i) => tone(523 * p * Math.pow(2, s / 12), 0.3, 'triangle', 0.05, null, 0.05 + i * 0.04)); noiseHit(0.4, 0.22, 240, 0.8); }
+    else { noiseHit(0.5, 0.3, 200, 0.7); tone(70, 0.5, 'sine', 0.3, 32); [0, 7, 12, 16, 19, 24].forEach((s, i) => tone(392 * p * Math.pow(2, s / 12), 0.42, i & 1 ? 'square' : 'triangle', 0.035, null, i * 0.03)); BGM.duck(0.6); }
+  },
+
+  dot() { tone(1200 + Math.random() * 600, 0.04, 'square', 0.02); },
+  land() { const t = AU.ctx ? AU.ctx.currentTime : 0; if (t - AU.lastLand < 0.05) return; AU.lastLand = t; tone(260 + Math.random() * 60, 0.05, 'sine', 0.05, 180); },
+  fever() { [0, 4, 7, 11, 12, 16, 19, 24].forEach((s, i) => tone(523 * Math.pow(2, s / 12), 0.14, 'square', 0.05, null, i * 0.06)); },
+  snap(k, dur) { const f = 220 * Math.pow(2, PENTA[Math.min(k, 10)] / 12); tone(f * 0.7, f * 2.4, dur, 0.18); },
+  rush() { tone(880, 0.12, 'square', 0.06); tone(880, 0.12, 'square', 0.06, null, 0.16); },
+  tick() { tone(1320, 0.04, 'square', 0.04); },
+  go() { tone(784, 0.2, 'square', 0.07); tone(1568, 0.25, 'triangle', 0.05, null, 0.05); },
+  count() { tone(523, 0.1, 'square', 0.06); },
+  end() { [12, 7, 4, 0].forEach((s, i) => tone(523 * Math.pow(2, s / 12), 0.2, 'triangle', 0.08, null, i * 0.1)); },
+  shuffle() { for (let i = 0; i < 6; i++) tone(300 + i * 70, 0.06, 'sine', 0.06, null, i * 0.04); },
+  ui() { tone(660, 0.05, 'square', 0.05); }
+};
+/* ---------------- BGM (swappable) ----------------
+   The music is only a placeholder. To swap in the real track, either set BGM_URL to a file
+   (an mp3/ogg/wav next to this page, or a data: URI), or call from code:
+     SLYME_BGM.set(urlOrArrayBuffer)   // loads, decodes and loops it on the music bus
+     SLYME_BGM.set(null)               // back to the built-in placeholder loop
+   Game events reach the music through BGM.mood() (normal / fever / rush) and BGM.duck() (big chains),
+   so a new track keeps working with them. */
+const BGM_URL = '';
+const BGM = {
+  buf: null, src: null, loading: false, on: false, mood_: 'normal', nextT: 0, step: 0, BPM: 112,
+  vol() { return this.buf ? 0.55 : 0.32; },
+  set(x) {
+    this.stopFile(); this.buf = null;
+    if (!x) return;
+    if (!AU.ctx) { this.pending = x; return; }
+    const dec = ab => AU.ctx.decodeAudioData(ab).then(b => { this.buf = b; if (this.on) this.startFile(); }).catch(() => { this.buf = null; });
+    if (x instanceof ArrayBuffer) dec(x);
+    else { this.loading = true; fetch(x).then(r => r.arrayBuffer()).then(dec).catch(() => { }).finally(() => { this.loading = false; }); }
+  },
+  startFile() { if (!this.buf || this.src || !AU.ctx) return; const s = AU.ctx.createBufferSource(); s.buffer = this.buf; s.loop = true; s.connect(AU.bgm); s.start(); this.src = s; },
+  stopFile() { if (this.src) { try { this.src.stop(); } catch (e) { } this.src = null; } },
+  mood(m) { this.mood_ = m; },
+  duck(sec) { if (!AU.ctx || !AU.bgm) return; const g = AU.bgm.gain, t = AU.ctx.currentTime, v = this.on ? this.vol() : 0; g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(v * 0.3, t + 0.03); g.linearRampToValueAtTime(v, t + sec); },
+  // called every frame
+  tick(want) {
+    if (!AU.ctx || !AU.bgm) return;
+    if (this.pending !== undefined) { const x = this.pending; this.pending = undefined; this.set(x); }
+    if (BGM_URL && !this.buf && !this.loading && !this.tried) { this.tried = true; this.set(BGM_URL); }
+    const t = AU.ctx.currentTime;
+    if (want !== this.on) {
+      this.on = want; const g = AU.bgm.gain; g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(want ? this.vol() : 0, t + (want ? 0.6 : 0.25));
+      if (want) { this.nextT = t + 0.08; this.step = 0; if (this.buf) this.startFile(); } else this.stopFile();
+    }
+    if (!this.on || this.buf) return;
+    // placeholder loop: soft bass + arpeggio, busier in FEVER, a pulse in LAST RUSH
+    const s8 = 60 / this.BPM / 2, ROOT = [57, 53, 48, 55], ARP = [0, 7, 12, 16, 12, 7, 3, 7];
+    while (this.nextT < t + 0.12) {
+      const st = this.step, bar = Math.floor(st / 8) % 4, r = ROOT[bar], at = this.nextT - t, m = this.mood_;
+      const mf = n => 440 * Math.pow(2, (n - 69) / 12);
+      if (st % 4 === 0) this.note(mf(r - 12), s8 * 3.6, 'triangle', 0.16, at);
+      if (m === 'rush' && st % 2 === 0) this.note(mf(r - 12), s8 * 0.8, 'square', 0.04, at);
+      const a = ARP[st % 8] + (m === 'fever' ? 12 : 0);
+      if (m !== 'normal' || st % 2 === 0) this.note(mf(r + a), s8 * 0.9, 'triangle', m === 'fever' ? 0.06 : 0.05, at);
+      if (m === 'fever') this.hat(at, st % 2 ? 0.03 : 0.05);
+      this.nextT += s8; this.step++;
+    }
+  },
+  note(f, dur, type, vol, at) { const c = AU.ctx, t = c.currentTime + at, o = c.createOscillator(), g = c.createGain(); o.type = type; o.frequency.value = f; g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + dur); o.connect(g); g.connect(AU.bgm); o.start(t); o.stop(t + dur + 0.02); },
+  hat(at, vol) { const c = AU.ctx, t = c.currentTime + at, s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(); s.buffer = AU.noise; f.type = 'highpass'; f.frequency.value = 7000; g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.04); s.connect(f); f.connect(g); g.connect(AU.bgm); s.start(t); s.stop(t + 0.06); }
+};
+window.SLYME_BGM = { set: x => BGM.set(x) };
+function buzz(ms) { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) { } }
+
+/* ---------------- BACKGROUND ---------------- */
+const BAY4 = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(v => v / 16 - 0.5);
+function makeBg(fever, noBoard) {
+  const [c, x] = mkCanvas(W, H), img = x.createImageData(W, H), d = img.data;
+  const top = hexRgb(fever ? '#1a0520' : '#04051a'), mid = hexRgb(fever ? '#2a0a32' : '#090b26'), bot = hexRgb(fever ? '#1a0626' : '#0d0a2a');
+  const n1 = hexRgb(fever ? '#7a1a6a' : '#2a1a6a'), n2 = hexRgb(fever ? '#8a5a12' : '#123a5a');
+  for (let y = 0; y < H; y++) for (let xx = 0; xx < W; xx++) {
+    const t = y / H, b = t < 0.5 ? top.map((v, i) => lerp(v, mid[i], t * 2)) : mid.map((v, i) => lerp(v, bot[i], (t - 0.5) * 2));
+    const dz = BAY4[(y & 3) * 4 + (xx & 3)];
+    const ns = Math.sin(xx * 0.045 + Math.sin(y * 0.03) * 1.6) * Math.cos(y * 0.025 - xx * 0.01) + Math.sin((xx + y) * 0.02) * 0.4;
+    const ns2 = Math.sin(xx * 0.03 - y * 0.05 + 2) * Math.sin(y * 0.018 + 1);
+    const k1 = clamp((ns - 0.55) * 1.4 + dz * 0.5, 0, 1) * 0.55, k2 = clamp((ns2 - 0.6) * 1.6 + dz * 0.5, 0, 1) * 0.45;
+    const i = (y * W + xx) * 4;
+    for (let ch = 0; ch < 3; ch++) d[i + ch] = b[ch] + (n1[ch] - b[ch]) * k1 * 0.6 + (n2[ch] - b[ch]) * k2 * 0.6 + dz * 6;
+    d[i + 3] = 255;
+  }
+  x.putImageData(img, 0, 0);
+  const rr = mulberry(fever ? 77 : 7);
+  for (let i = 0; i < 140; i++) { const sx = Math.floor(rr() * W), sy = Math.floor(rr() * H), v = rr(); x.fillStyle = v > 0.92 ? '#ffffff' : v > 0.7 ? (fever ? '#ffd9f2' : '#bfe8ff') : (fever ? '#7a4a8a' : '#4a5a9a'); x.fillRect(sx, sy, 1, 1); }
+  if (noBoard) return c;
+  // board panel
+  x.globalAlpha = 0.7; x.fillStyle = fever ? '#14061c' : '#060818'; x.fillRect(BX - 4, BY - 4, BW + 8, BW + 8); x.globalAlpha = 1;
+  for (let gy = 0; gy < N; gy++) for (let gx = 0; gx < N; gx++) {
+    x.fillStyle = ((gx + gy) & 1) ? (fever ? '#1c0a26' : '#0b0e2c') : (fever ? '#170820' : '#090b24');
+    x.fillRect(BX + gx * C + 1, BY + gy * C + 1, C - 2, C - 2);
+    x.fillStyle = fever ? '#3a1a4a' : '#1a2252';
+    const px = BX + gx * C + 1, py = BY + gy * C + 1;
+    x.fillRect(px, py, 2, 1); x.fillRect(px, py, 1, 2); x.fillRect(px + C - 4, py, 2, 1); x.fillRect(px + C - 3, py, 1, 2);
+    x.fillRect(px, py + C - 3, 1, 2); x.fillRect(px, py + C - 3, 2, 1); x.fillRect(px + C - 4, py + C - 3, 2, 1); x.fillRect(px + C - 3, py + C - 4, 1, 2);
+  }
+  return c;
+}
+const BG = makeBg(false), BGF = makeBg(true), BGT = makeBg(false, true), BGTF = makeBg(true, true);
+function boardFrame(t, fever, rush) {
+  const x0 = BX - 4, y0 = BY - 4, w = BW + 8;
+  for (let i = 0; i < w; i++) {
+    const cols = fever ? [hsl2hex(i * 3 + t * 220, 90, 65), hsl2hex(i * 3 + t * 220 + 180, 90, 65)] : rush ? ['#ff4f8a', '#ff9fd8'] : ['#5ff6ff', '#ff4fd8'];
+    const k = ((i + Math.floor(t * 20)) % 24) < 12 ? 0 : 1;
+    ctx.fillStyle = cols[k]; ctx.fillRect(x0 + i, y0, 1, 1); ctx.fillRect(x0 + w - 1 - i, y0 + w - 1, 1, 1);
+    ctx.fillStyle = cols[1 - k]; ctx.fillRect(x0, y0 + w - 1 - i, 1, 1); ctx.fillRect(x0 + w - 1, y0 + i, 1, 1);
+  }
+  ctx.globalAlpha = 0.25; ctx.fillStyle = fever ? '#ff7ad9' : rush ? '#ff4f8a' : '#5ff6ff';
+  ctx.fillRect(x0 - 1, y0 - 1, w + 2, 1); ctx.fillRect(x0 - 1, y0 + w, w + 2, 1); ctx.fillRect(x0 - 1, y0, 1, w); ctx.fillRect(x0 + w, y0, 1, w);
+  ctx.globalAlpha = 1;
+}
+
+/* galaxy sink: a rotating spiral of star pixels */
+const GAL = [];
+(function () { const rr = mulberry(1234); for (let i = 0; i < 420; i++) { const arm = i & 1, k = rr(); const r = 2 + Math.pow(k, 0.8) * 26; GAL.push({ a: arm * Math.PI + r * 0.28 + (rr() - 0.5) * 0.5, r, c: r < 4 ? '#ffffff' : r < 8 ? '#ffd6f5' : r < 14 ? '#ff8ade' : r < 20 ? '#b45cff' : '#4a6cff', tw: rr() * 6 }); } })();
+function drawGalaxy(t, e, fever) {
+  const sc = 1 + Math.min(0.5, e * 0.04);
+  ctx.globalAlpha = 0.2 + Math.min(0.4, e * 0.03); fcirc(ctx, SINK.x, SINK.y, 9 * sc, fever ? '#ff7ad9' : '#8a5bff'); ctx.globalAlpha = 1;
+  for (const s of GAL) {
+    const a = s.a - t * (0.9 + e * 0.05) * (1.4 - s.r / 30), r = s.r * sc;
+    const x = Math.round(SINK.x + Math.cos(a) * r), y = Math.round(SINK.y + Math.sin(a) * r * 0.55);
+    if (Math.sin(t * 3 + s.tw) < -0.6 && s.r > 6) continue;
+    ctx.fillStyle = fever && s.r > 13 ? (s.r > 18 ? '#ffb04a' : '#ff5fd0') : s.c; ctx.fillRect(x, y, 1, 1);
+  }
+  fcirc(ctx, SINK.x, SINK.y, 2 + Math.min(3, e * 0.15), '#ffffff');
+}
+
+/* ---------------- EFFECTS (v2.2: chain escalation) ----------------
+   Everything here is look and sound only. Score, timer, chain timing and the board are not touched:
+   the slow motion slows only particles, rings and body wobble, never the clock or the pop schedule. */
+const RM = (() => { try { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { return false; } })();
+let LOWQ = false;                         // set by the frame-rate guard if the phone struggles
+const PART_CAP = 900, PART_CAP_LOW = 420, STAR_CAP = 24, SHOCK_CAP = 3;
+const RAINBOW = [0, 30, 55, 120, 175, 200, 260, 300].map(h => hsl2hex(h, 95, 68));
+function chainHue(d) { return hsl2hex(300 + (d - 5) * 52, 95, 66); }      // 5+ chains change colour every step
+function chainCol(d) { return d >= 5 ? chainHue(d) : d === 4 ? '#ff7ad9' : d === 3 ? '#ffe45f' : '#5ff6ff'; }
+let VFX = null;
+function resetVfx() { VFX = { casc: 0, edge: 0, edgeCol: '#5ff6ff', flash: 0, flashCol: '#ffffff', shake: 0, shakeAmp: 0, tint: 0, tintHold: 0, slow: 0, stars: [], shocks: [], cban: null, sx: 0, sy: 0 }; }
+resetVfx();
+// galaxy-coloured background used for the 4-chain wash; the board panel is cut out so the board stays readable
+function makeTint() {
+  const [c, x] = mkCanvas(W, H), img = x.createImageData(W, H), d = img.data;
+  const A = hexRgb('#2a0848'), B = hexRgb('#7a1a7a'), Cc = hexRgb('#ff5fd0');
+  for (let y = 0; y < H; y++) for (let xx = 0; xx < W; xx++) {
+    const dz = BAY4[(y & 3) * 4 + (xx & 3)], ns = Math.sin(xx * 0.05 + Math.sin(y * 0.04) * 1.8) * Math.cos(y * 0.03 - xx * 0.012);
+    const k = clamp(0.5 + 0.5 * ns + dz * 0.3, 0, 1), k2 = clamp((ns - 0.5) * 2 + dz * 0.4, 0, 1), i = (y * W + xx) * 4;
+    for (let ch = 0; ch < 3; ch++) d[i + ch] = lerp(A[ch], B[ch], k) + (Cc[ch] - lerp(A[ch], B[ch], k)) * k2 * 0.5;
+    d[i + 3] = 255;
+  }
+  x.putImageData(img, 0, 0); x.clearRect(BX - 4, BY - 4, BW + 8, BW + 8);
+  return c;
+}
+const BGTINT = makeTint();
+// background stars that drift (and race during FEVER)
+const STREAM = []; (function () { const rr = mulberry(99); for (let i = 0; i < 40; i++) STREAM.push({ x: rr() * W, y: rr() * H, k: 0.5 + rr() * 0.9, c: rr() > 0.8 ? '#ffffff' : rr() > 0.5 ? '#bfe8ff' : '#7a8ad0' }); })();
+function inBoard(x, y) { return x >= BX - 5 && x <= BX + BW + 4 && y >= BY - 5 && y <= BY + BW + 4; }
+// called once for each new chain depth in a cascade
+function chainStage(d, p) {
+  if (d <= VFX.casc) return;
+  VFX.casc = d;
+  if (d < 2) return;
+  const col = chainCol(d);
+  VFX.edge = 1; VFX.edgeCol = col;                                                   // 2+: edge flash
+  if (d >= 3) {                                                                      // 3+: light shake + shock ring
+    if (!RM) { VFX.shake = 0.18; VFX.shakeAmp = Math.min(3, 1.5 + (d - 3) * 0.5); }
+    VFX.shocks.push({ x: p.x, y: p.y, t: 0, dur: 0.4, max: Math.min(96, 50 + (d - 3) * 14), col }); if (VFX.shocks.length > SHOCK_CAP) VFX.shocks.shift();
+  }
+  if (d >= 4) {                                                                      // 4+: galaxy wash + big banner
+    VFX.tint = 1; VFX.tintHold = 0.7;
+    const subs = ['SUPER!', 'GALACTIC!', 'COSMIC!', 'STELLAR!', 'SUPERNOVA!'];
+    VFX.cban = { text: d + ' CHAIN' + (d >= 5 ? '!!' : '!'), sub: subs[Math.min(d - 4, subs.length - 1)], col, t: 0, dur: 1.15, d };
+  }
+  if (d >= 5) {                                                                      // 5+: full flash, slow-mo, big stardust
+    VFX.flash = 1; VFX.flashCol = mix('#ffffff', col, 0.35); VFX.slow = 0.2;
+    const n = Math.min(STAR_CAP, (LOWQ ? 4 : 8) + (d - 5) * 3);
+    for (let k = 0; k < n; k++) {
+      const a = Math.random() * TAU, sp = 60 + Math.random() * 120;
+      VFX.stars.push({ x: p.x, y: p.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 30, t: 0, suck: 0.35 + Math.random() * 0.3, col: Math.random() < 0.5 ? '#ffffff' : col, s: 2 + (Math.random() < 0.4 ? 1 : 0), px: p.x, py: p.y });
+    }
+    if (VFX.stars.length > STAR_CAP) VFX.stars.splice(0, VFX.stars.length - STAR_CAP);
+  }
+  SFX.chain(d);
+  if (d >= 4) buzz(d >= 5 ? [20, 30, 40] : 45);
+}
+function vfxTimeScale() { return VFX.slow > 0 ? 0.3 : 1; }
+function updateVfx(dt, vdt) {
+  VFX.edge = Math.max(0, VFX.edge - dt / 0.2);
+  VFX.flash = Math.max(0, VFX.flash - dt / 0.12);
+  VFX.slow = Math.max(0, VFX.slow - dt);
+  if (VFX.tintHold > 0) VFX.tintHold -= dt; else VFX.tint = Math.max(0, VFX.tint - dt / 1.4);
+  VFX.shake = Math.max(0, VFX.shake - dt);
+  if (VFX.cban) { VFX.cban.t += dt; if (VFX.cban.t > VFX.cban.dur) VFX.cban = null; }
+  for (const s of VFX.shocks) s.t += vdt; VFX.shocks = VFX.shocks.filter(s => s.t < s.dur);
+  for (const q of VFX.stars) {
+    q.t += vdt; q.px = q.x; q.py = q.y;
+    if (q.t < q.suck) { q.vx *= Math.pow(0.08, vdt); q.vy *= Math.pow(0.08, vdt); }
+    else { const dx = SINK.x - q.x, dy = SINK.y - q.y, d = Math.hypot(dx, dy) || 1, pull = 700 + (q.t - q.suck) * 2200; q.vx += (dx / d * pull - dy / d * 260) * vdt; q.vy += (dy / d * pull + dx / d * 260) * vdt; q.vx *= Math.pow(0.25, vdt); q.vy *= Math.pow(0.25, vdt); if (d < 6) { q.dead = true; if (G) G.sinkE += 0.5; } }
+    q.x += q.vx * vdt; q.y += q.vy * vdt; if (q.t > 3) q.dead = true;
+  }
+  VFX.stars = VFX.stars.filter(q => !q.dead);
+  const sp = G && G.fever ? 110 : 9;
+  for (const s of STREAM) { s.y += sp * s.k * dt; s.x -= sp * s.k * 0.18 * dt; if (s.y > H) { s.y -= H; s.x = Math.random() * W; } if (s.x < 0) s.x += W; }
+  // light screen shake, done on the canvas element so the jelly raster stays pixel exact
+  let sx = 0, sy = 0;
+  if (VFX.shake > 0) { const a = VFX.shakeAmp * (VFX.shake / 0.18); sx = Math.round((Math.random() * 2 - 1) * a); sy = Math.round((Math.random() * 2 - 1) * a); }
+  if (sx !== VFX.sx || sy !== VFX.sy) { VFX.sx = sx; VFX.sy = sy; const k = (parseFloat(cv.style.width) || W) / W; cv.style.transform = sx || sy ? 'translate(' + (sx * k) + 'px,' + (sy * k) + 'px)' : ''; }
+}
+function drawVfxBack() {
+  if (VFX.tint > 0.01) { ctx.globalAlpha = Math.min(0.85, VFX.tint * 0.85); ctx.drawImage(BGTINT, 0, 0); ctx.globalAlpha = 1; }
+  const fev = G.fever;
+  for (const s of STREAM) {
+    const x = Math.round(s.x), y = Math.round(s.y); if (inBoard(x, y)) continue;
+    ctx.fillStyle = fev && s.k > 0.9 ? RAINBOW[(x + y) & 7] : s.c;
+    if (fev && !LOWQ) { ctx.globalAlpha = 0.45; ctx.fillRect(x + 1, y - 4, 1, 4); ctx.globalAlpha = 1; }
+    ctx.fillRect(x, y, 1, 1);
+  }
+}
+// pulsing glow ring around RIPE slimes (about to pop)
+function drawRipeRings() {
+  if (LOWQ) return;
+  for (const p of G.pieces) {
+    if (!p.ripe || p.state !== 'idle' || (G.drag && G.path.some(i => G.board[i] === p))) continue;
+    const R = R1 * p.s, b = p.beat;
+    ctx.globalAlpha = 0.18 + 0.55 * b; ringPx(ctx, p.x, p.y - R * 0.05, R + 3 + b * 3, COLS[p.col].neon, 1); ctx.globalAlpha = 1;
+  }
+}
+function edgeBands(col, a, th) {
+  ctx.globalAlpha = a; ctx.fillStyle = col;
+  ctx.fillRect(0, 0, W, th); ctx.fillRect(0, H - th, W, th); ctx.fillRect(0, th, th, H - th * 2); ctx.fillRect(W - th, th, th, H - th * 2);
+  ctx.globalAlpha = a * 0.5; ctx.fillRect(th, th, W - th * 2, 2); ctx.fillRect(th, H - th - 2, W - th * 2, 2); ctx.fillRect(th, th + 2, 2, H - th * 2 - 4); ctx.fillRect(W - th - 2, th + 2, 2, H - th * 2 - 4);
+  ctx.globalAlpha = 1;
+}
+function drawVfxFront() {
+  for (const s of VFX.shocks) {
+    const t = s.t / s.dur, rad = lerp(8, s.max, 1 - Math.pow(1 - t, 2.4));
+    ctx.globalAlpha = (1 - t) * 0.9; ringPx(ctx, s.x, s.y, rad, '#ffffff', t < 0.35 ? 2 : 1); ctx.globalAlpha = (1 - t) * 0.7; ringPx(ctx, s.x, s.y, rad + 2, s.col, 1); ctx.globalAlpha = 1;
+  }
+  for (const q of VFX.stars) {
+    if (q.t > q.suck) { ctx.globalAlpha = 0.5; ctx.fillStyle = q.col; const n = Math.min(12, Math.ceil(Math.hypot(q.x - q.px, q.y - q.py))); for (let s = 0; s < n; s++) ctx.fillRect(Math.round(lerp(q.px, q.x, s / n)), Math.round(lerp(q.py, q.y, s / n)), 1, 1); ctx.globalAlpha = 1; }
+    sparkle(ctx, q.x, q.y, q.t > q.suck ? Math.max(1, q.s - 1) : q.s, q.col, '#ffffff');
+  }
+  // LAST RUSH: the screen edge throbs in galaxy pink, faster in the last 5 seconds
+  if (G.phase === 'play' && G.time < 10 && G.time > 0) {
+    const pu = 0.5 + 0.5 * Math.sin(T * TAU * (G.time < 5 ? 3 : 2));
+    edgeBands('#ff4fa8', 0.16 + 0.3 * pu, 3 + Math.round(pu * 2));
+  }
+  if (VFX.edge > 0) edgeBands(VFX.edgeCol, VFX.edge * 0.7, 5);
+  if (VFX.flash > 0) { ctx.globalAlpha = VFX.flash * 0.34; ctx.fillStyle = VFX.flashCol; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
+  // chain banner: above the board, so the next move stays in view
+  const b = VFX.cban;
+  if (b && !(b.t / b.dur > 0.8 && Math.floor(b.t * 20) % 2)) {
+    const y = 44 + Math.round(b.t < 0.1 ? (0.1 - b.t) * -60 : 0);
+    ctx.globalAlpha = 0.82; ctx.fillStyle = '#05040f'; ctx.fillRect(0, y - 4, W, 40); ctx.globalAlpha = 1;
+    ctx.fillStyle = b.col; ctx.fillRect(0, y - 4, W, 1); ctx.fillRect(0, y + 35, W, 1);
+    const col = b.d >= 5 ? chainHue(b.d + Math.floor(b.t * 10) % 3 * 0.4) : b.col;
+    ptext(ctx, b.text, W / 2, y, '#ffffff', 3, 1, col);
+    ptext(ctx, b.sub, W / 2, y + 25, col, 1, 1, '#05040f');
+  }
+}
+
+/* ---------------- GAME STATE ---------------- */
+let G = null;
+let SCREEN = 'title', T = 0;
+let nextId = 1;
+function newPiece(col, mass, gx, gy) {
+  const p = {
+    id: nextId++, col, mass, dm: mass, gx, gy, x: cellX(gx), y: cellY(gy), vy: 0, ty: cellY(gy),
+    s: slimeR(mass) / R1, sv: 0, q: 0, qv: 0, e1: 0, e2: 0, v1: 0, v2: 0, a3: 0, v3: 0, p3: Math.random() * TAU, vx: 0, tx: 0, ty2: 0, pulse: 0, cts: [],
+    st: 0, dx: 0, dy: -1, lift: 0, glow: 0, flash: 0, ph: Math.random() * TAU, blink: 2 + Math.random() * 4, blinkOn: 0,
+    state: 'idle', delay: 0, marked: false, mt: 0, mdur: 0, fx: 0, fy: 0, tgt: null, lookX: 0, lookY: 0
+  };
+  return p;
+}
+function cellX(gx) { return BX + gx * C + C / 2; }
+function cellY(gy) { return BY + gy * C + C / 2 + 2; }
+const idx = (gx, gy) => gy * N + gx;
+
+function genBoard(rng) {
+  for (let tries = 0; tries < 200; tries++) {
+    const b = [];
+    for (let i = 0; i < N * N; i++) b.push(newPiece(Math.floor(rng() * 5), 1, i % N, Math.floor(i / N)));
+    if (hasMove(b)) return b;
+  }
+  return null;
+}
+function hasMove(b) {
+  const seen = new Uint8Array(N * N);
+  for (let i = 0; i < N * N; i++) {
+    if (!b[i] || seen[i]) continue;
+    const col = b[i].col, st = [i]; seen[i] = 1; let cells = 0, mass = 0;
+    while (st.length) {
+      const j = st.pop(); cells++; mass += b[j].mass;
+      const jx = j % N, jy = (j / N) | 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const nx = jx + dx, ny = jy + dy; if (nx < 0 || ny < 0 || nx >= N || ny >= N) continue;
+        const k = idx(nx, ny); if (!seen[k] && b[k] && b[k].col === col) { seen[k] = 1; st.push(k); }
+      }
+    }
+    if (cells >= 3 || (cells >= 2 && mass >= 3)) return true;
+  }
+  return false;
+}
+
+function startGame(mode) {
+  const daily = mode === 'daily', date = jstDate();
+  const seed = daily ? hashStr('SLYME-SNAP-' + date) : (Math.random() * 4294967296) >>> 0;
+  const rng = mulberry(seed);
+  G = {
+    mode, date, seed, rng, time: GAME_TIME, score: 0, shown: 0, chainTotal: 0, fever: false, rush: false,
+    board: null, pieces: [], path: [], drag: false, fx: 0, fy: 0, jobs: [], parts: [], rings: [], pops: [], banners: [], rope: null, snaps: [], drops: [],
+    phase: 'count', countT: 3.2, endT: 0, needRefill: false, needCheck: false, sinkE: 0, lastTick: 11, paused: false,
+    stats: { pops: 0, chains: 0, bestMove: 0, biggest: 0, merges: 0 }, newBest: false, shareMsg: '', shareT: 0
+  };
+  G.board = genBoard(rng);
+  G.pieces = G.board.slice();
+  resetVfx();
+  for (const p of G.pieces) { p.y = p.ty - 40 - (N - p.gy) * 12; p.state = 'fall'; p.delay = p.gx * 0.04 + (N - 1 - p.gy) * 0.05; p.vy = 0; }
+  SCREEN = 'game';
+}
+function popLine() { return G.fever ? 3 : (G.time < 10 ? 6 : 10); }
+function schedule(dt, fn) { G.jobs.push({ t: dt, fn }); }
+function busy() {
+  if (G.jobs.length || G.needRefill || G.snaps.length) return true;
+  for (const p of G.pieces) if (p.state !== 'idle') return true;
+  return false;
+}
+function canTrace() { return G.phase === 'play' && !G.paused && G.time > 0 && !busy(); }
+
+/* ---------------- TRACING ---------------- */
+function cellAt(x, y) {
+  const gx = Math.floor((x - BX) / C), gy = Math.floor((y - BY) / C);
+  if (gx < 0 || gy < 0 || gx >= N || gy >= N) return -1;
+  const dx = x - (BX + gx * C + C / 2), dy = y - (BY + gy * C + C / 2);
+  if (dx * dx + dy * dy > (C * 0.47) * (C * 0.47)) return -1;
+  return idx(gx, gy);
+}
+function pathMass() { let m = 0; for (const i of G.path) m += G.board[i].mass; return m; }
+function kick(p, a) { const g = Math.random() * TAU; p.v1 += a * Math.cos(g); p.v2 += a * Math.sin(g); p.v3 += a * 0.6 * (Math.random() < 0.5 ? -1 : 1); p.p3 = Math.random() * TAU; }
+// directional squash/stretch (prototype 1): a > 0 stretches along (dx, dy), a < 0 squeezes along it
+function kickDir(p, dx, dy, a) { const l = Math.hypot(dx, dy) || 1, u = dx / l, v = dy / l; p.v1 += a * (u * u - v * v); p.v2 += a * 2 * u * v; }
+const newSeg = () => ({ o: [0, 1, 2, 3].map(() => ({ x: 0, y: 0, vx: 0, vy: 0, ax: 0, ay: 0 })) });
+const chainPieces = () => G.path.map(i => G.board[i]);
+function beginTrace(i) {
+  if (!canTrace() || i < 0) return false;
+  const p = G.board[i]; if (!p || p.state !== 'idle') return false;
+  G.path = [i]; G.drag = true; p.sv += 0.9; kickDir(p, 1, 0, 6); SFX.add(0);
+  G.rope = { segs: [newSeg()], tip: { x: p.x, y: p.y, vx: 0, vy: 0 }, sag: 0, sagV: 0, still: 0, dripT: 0.15, fpx: G.fx, fpy: G.fy };
+  // the press squashes the neighbours away a little
+  for (const o of G.pieces) if (o !== p && o.state === 'idle') { const dx = o.x - p.x, dy = o.y - p.y, d = Math.hypot(dx, dy); if (d < 50) { o.vx += dx / d * 70; o.vy += dy / d * 70; kickDir(o, dx, dy, -2.2); } }
+  return true;
+}
+function extendTrace(i) {
+  if (!G.drag || i < 0) return;
+  const path = G.path, last = path[path.length - 1];
+  if (i === last) return;
+  if (path.length >= 2 && i === path[path.length - 2]) {
+    const p = G.board[last]; path.pop(); if (G.rope) G.rope.segs.pop(); p.s = Math.min(p.s, 0.8); p.sv += 2; kickDir(p, 1, 0, 4); SFX.back(); return;
+  }
+  if (path.includes(i)) return;
+  const lx = last % N, ly = (last / N) | 0, ix = i % N, iy = (i / N) | 0;
+  if (Math.abs(lx - ix) > 1 || Math.abs(ly - iy) > 1) return;
+  const p = G.board[i], h = G.board[path[0]];
+  if (!p || p.state !== 'idle' || p.col !== h.col) return;
+  const l = G.board[last]; path.push(i); if (G.rope) G.rope.segs.push(newSeg()); p.pulse = 1; kickDir(p, p.x - l.x, p.y - l.y, -4); SFX.add(path.length - 1);
+}
+function cancelTrace() {
+  for (const i of G.path) { const p = G.board[i]; if (p) { p.pulse = 0; p.s = Math.min(p.s, 0.82 * slimeR(p.mass) / R1); p.sv += 2.5; kickDir(p, Math.random() - 0.5, 1, 5); p.vy -= 30; } }
+  G.path = []; G.drag = false; G.rope = null;
+}
+function release() {
+  if (!G.drag) return;
+  const rpAll = ropePoints();
+  const path = G.path.slice(); G.drag = false; G.path = [];
+  const mass = path.reduce((a, i) => a + G.board[i].mass, 0);
+  if (G.time <= 0 || path.length < 2 || mass < 3) {
+    // not enough: the stretchy body lets go and each slime plops back to its cell
+    for (const i of path) { const p = G.board[i]; p.pulse = 0; p.s = Math.min(p.s, 0.82 * slimeR(p.mass) / R1); p.sv += 2.5; kickDir(p, Math.random() - 0.5, 1, path.length === 1 ? 4.5 : 5); if (path.length > 1) p.vy -= 30; }
+    G.rope = null;
+    if (path.length >= 2) SFX.nope();
+    return;
+  }
+  const line = popLine();
+  const ch = path.map(i => G.board[i]), tgt = ch[ch.length - 1];
+  // prototype 1 snap: the whole stretched body shrinks along its own path into the slime under the finger
+  const rp = rpAll.length >= 2 ? rpAll : ch.map(q => ({ x: q.x, y: q.y, r: R1 * 0.8 }));
+  let best = 0, bd = 1e9; rp.forEach((q, i) => { const d = Math.hypot(q.x - tgt.x, q.y - tgt.y); if (d <= bd) { bd = d; best = i; } });
+  const tail = rp.slice(best).reverse(); rp.length = best + 1;
+  const dur = Math.min(SNAP_CAP, SNAP_BASE + SNAP_PER * ch.length);
+  G.snaps.push({ path: rp, tail, m: tgt, ex: tgt.x, ey: tgt.y, t: 0, dur, c: tgt.col, k: ch.length, from: slimeR(tgt.mass), to: slimeR(mass), id: tgt.id });
+  for (const o of ch) if (o !== tgt) { G.board[idx(o.gx, o.gy)] = null; o.state = 'gone'; }
+  tgt.state = 'eat'; tgt.finalMass = mass; tgt.willPop = mass >= line; tgt.pulse = 0;
+  G.rope = null;
+  SFX.snap(ch.length, dur);
+  G.stats.merges++;
+}
+function land(sn) {
+  const m = sn.m, P = sn.path, a = P[Math.max(0, P.length - 4)], e = P[P.length - 1] || a;
+  let dx = e ? e.x - a.x : 0, dy = e ? e.y - a.y : -1; const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l;
+  m.state = 'idle'; m.dm = m.finalMass;
+  m.s = Math.max(m.s, slimeR(m.finalMass) / R1 * 0.86); m.sv += 3.2; kickDir(m, dx, dy, 7); m.vx += dx * 120; m.vy += dy * 120;
+  // the landing shoves everything around it
+  for (const o of G.pieces) if (o !== m && (o.state === 'idle')) { const x = o.x - m.x, y = o.y - m.y, d = Math.hypot(x, y) || 1; if (d < 92) { const f = 1 - d / 92; o.vx += x / d * 210 * f; o.vy += y / d * 210 * f; kickDir(o, x, y, -3 * f); } }
+  for (let i = 0, q = 5 + Math.min(9, sn.k); i < q; i++) { const g = Math.random() * TAU, R = slimeR(m.finalMass); G.drops.push({ x: m.x + Math.cos(g) * R, y: m.y + Math.sin(g) * R, vx: Math.cos(g) * (40 + Math.random() * 70) + dx * 50, vy: Math.sin(g) * (40 + Math.random() * 70) - 40, t: 0, l: 0.25 + Math.random() * 0.3, c: m.col }); }
+  finishMerge(m);
+}
+function finishMerge(t) {
+  const m = t.finalMass; t.mass = m; t.dm = m;
+  const pts = moveScore(m, 1);
+  addScore(pts, t.x, t.y - slimeR(m) - 4, m >= 10 ? 2 : 1, COLS[t.col].neon, null);
+  G.stats.bestMove = Math.max(G.stats.bestMove, pts); G.stats.biggest = Math.max(G.stats.biggest, m);
+  SFX.merge(m);
+  if (t.willPop) {
+    t.marked = true; t.flash = 1;
+    schedule(0.2, () => popAt(t, 1));
+  } else {
+    G.needRefill = true;
+  }
+}
+function addScore(pts, x, y, size, col, sub) {
+  if (pts > 0) G.score += pts;
+  G.pops.push({ x, y, text: '+' + fmt(pts), size, col, sub, t: 0 });
+}
+
+/* ---------------- POP & CHAIN ---------------- */
+function popAt(p, depth) {
+  const i = idx(p.gx, p.gy);
+  if (G.board[i] === p) G.board[i] = null;
+  p.state = 'gone';
+  G.stats.pops++;
+  if (depth === 1) VFX.casc = 1;
+  if (depth >= 2) {
+    G.chainTotal++; G.stats.chains++;
+    const pts = moveScore(p.mass, depth);
+    addScore(pts, p.x, p.y - slimeR(p.mass) - 4, p.mass >= 10 ? 2 : 1, COLS[p.col].neon, 'CHAIN x' + chainMult(depth));
+    G.stats.bestMove = Math.max(G.stats.bestMove, pts); G.stats.biggest = Math.max(G.stats.biggest, p.mass);
+    if (!G.fever && G.chainTotal >= 4) enterFever();
+  }
+  burst(p, 1, depth);
+  chainStage(depth, p);
+  const rad = popRadius(p.mass);
+  G.rings.push({ x: p.x, y: p.y, r: 4, max: (rad + 0.5) * C, t: 0, col: COLS[p.col].neon });
+  SFX.pop(depth, p.mass); buzz(depth >= 2 ? 30 : 18);
+  for (let dy = -rad; dy <= rad; dy++) for (let dx = -rad; dx <= rad; dx++) {
+    if (!dx && !dy) continue;
+    const gx = p.gx + dx, gy = p.gy + dy; if (gx < 0 || gy < 0 || gx >= N || gy >= N) continue;
+    const q = G.board[idx(gx, gy)]; if (!q || q.state === 'gone') continue;
+    if (q.mass >= 3) {
+      if (!q.marked) { q.marked = true; q.flash = 1; schedule(0.26, () => popAt(q, depth + 1)); }
+    } else {
+      G.board[idx(gx, gy)] = null; q.state = 'caught'; q.delay = 0.035 * Math.max(Math.abs(dx), Math.abs(dy)); q.flash = 1;
+      q.sv += 0.8; kick(q, 2);
+    }
+  }
+  G.needRefill = true;
+}
+function burstNormal(q) {
+  q.state = 'gone'; burst(q, 0.45); SFX.dot();
+  if (CAUGHT_NORMAL_PTS) addScore(CAUGHT_NORMAL_PTS, q.x, q.y - 10, 1, '#ffffff', null);
+}
+const BURST_N = [0, 90, 120, 150], BURST_SPREAD = [1, 1.2, 1.4, 1.65];
+function burst(p, big, depth) {
+  const P = COLS[p.col], R = slimeR(p.mass), tier = big >= 1 ? (p.mass >= 20 ? 3 : p.mass >= 15 ? 2 : p.mass >= 10 ? 1 : 0) : 0;
+  depth = depth || 1;
+  let n = tier ? BURST_N[tier] : Math.min(90, Math.round((10 + p.mass * 7) * big));
+  if (depth >= 2) n *= Math.min(1.8, 1.3 + 0.1 * (depth - 2));        // a chain throws extra light
+  if (LOWQ) n *= 0.5;
+  n = Math.round(n);
+  const spread = BURST_SPREAD[tier], ccol = depth >= 5 ? chainHue(depth) : null, fev = G.fever;
+  for (let k = 0; k < n; k++) {
+    const a = Math.random() * TAU, sp = (30 + Math.random() * 110) * (0.6 + big * 0.6) * spread, rr = Math.random() * R;
+    let col = Math.random() < 0.25 ? '#ffffff' : Math.random() < 0.5 ? P.hi : P.neon;
+    if (fev && Math.random() < 0.4) col = RAINBOW[(Math.random() * 8) | 0];
+    if (ccol && Math.random() < 0.3) col = ccol;
+    G.parts.push({ x: p.x + Math.cos(a) * rr, y: p.y + Math.sin(a) * rr * 0.8, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 20, t: 0, suck: 0.12 + Math.random() * 0.28 * spread,
+      col, px: p.x, py: p.y, sz: Math.random() < (0.15 + tier * 0.08) * big ? 2 : 1 });
+  }
+  const cap = LOWQ ? PART_CAP_LOW : PART_CAP;
+  if (G.parts.length > cap) G.parts.splice(0, G.parts.length - cap);
+}
+function enterFever() {
+  G.fever = true; G.banners.push({ text: 'FEVER!', sub: 'POP AT 3', t: 0, col: '#ff7ad9', dur: 1.5 }); SFX.fever(); buzz(60);
+  for (const p of G.pieces) { p.sv += 0.6; kick(p, 1.2); }
+}
+
+/* ---------------- REFILL ---------------- */
+function refill() {
+  G.needRefill = false;
+  if (G.time <= 0) return;
+  const newbies = [];
+  for (let gx = 0; gx < N; gx++) {
+    const col = [];
+    for (let gy = N - 1; gy >= 0; gy--) { const p = G.board[idx(gx, gy)]; if (p) col.push(p); }
+    for (let gy = 0; gy < N; gy++) G.board[idx(gx, gy)] = null;
+    let gy = N - 1;
+    for (const p of col) {
+      G.board[idx(gx, gy)] = p;
+      if (p.gy !== gy) { p.gy = gy; p.ty = cellY(gy); p.state = 'fall'; p.delay = 0; p.vy = 0; }
+      gy--;
+    }
+    const empties = gy + 1;
+    for (let k = 0; k < empties; k++) {
+      const ny = empties - 1 - k; // fill from the bottom-most empty cell upward
+      const p = newPiece(Math.floor(G.rng() * 5), 1, gx, ny);
+      p.y = BY - 18 - k * C * 0.9; p.state = 'fall'; p.delay = 0.05 + k * 0.08 + gx * 0.012; p.vy = 0;
+      G.board[idx(gx, ny)] = p; G.pieces.push(p); newbies.push(p);
+    }
+  }
+  // make every new slime land next to at least one slime of its own colour
+  // (repeat until stable, because changing one new slime can leave a neighbour without its pair)
+  newbies.sort((a, b) => b.gy - a.gy);
+  const nbOf = p => { const nb = []; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { if (!dx && !dy) continue; const x = p.gx + dx, y = p.gy + dy; if (x < 0 || y < 0 || x >= N || y >= N) continue; const q = G.board[idx(x, y)]; if (q) nb.push(q); } return nb; };
+  for (let pass = 0; pass < 12; pass++) {
+    let changed = false;
+    for (const p of newbies) {
+      const nb = nbOf(p);
+      if (nb.length && !nb.some(q => q.col === p.col)) {
+        const old = nb.filter(q => !newbies.includes(q)), from = old.length ? old : nb;
+        p.col = from[Math.floor(G.rng() * from.length)].col; changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+  G.needCheck = true;
+}
+function reshuffle() {
+  G.banners.push({ text: 'SHUFFLE!', t: 0, col: '#5ff6ff', dur: 1.0 }); SFX.shuffle();
+  const ps = G.board.filter(Boolean);
+  let ok = false;
+  for (let tries = 0; tries < 60 && !ok; tries++) {
+    for (let i = ps.length - 1; i > 0; i--) { const j = Math.floor(G.rng() * (i + 1)); const t = ps[i]; ps[i] = ps[j]; ps[j] = t; }
+    const b = new Array(N * N).fill(null); ps.forEach((p, k) => { b[k] = p; });
+    if (hasMove(b)) ok = true;
+  }
+  if (!ok) { const n = ps.filter(p => p.mass === 1); for (let k = 0; k < 3 && k < n.length; k++) n[k].col = n[0].col; }
+  ps.forEach((p, k) => {
+    const gx = k % N, gy = (k / N) | 0; G.board[k] = p; p.gx = gx; p.gy = gy;
+    p.state = 'slide'; p.mt = 0; p.mdur = 0.38; p.fx = p.x; p.fy = p.y; p.ty = cellY(gy); p.sv += 0.8; kick(p, 2);
+  });
+  if (!ok) G.needCheck = true;
+}
+
+/* ---------------- UPDATE ---------------- */
+function updatePiece(p, dt) {
+  const ripe = p.mass >= 6 && p.mass < popLine() && G.phase !== 'end';
+  const inPath = G.drag && G.path.some(i => G.board[i] === p);
+  p.lift = lerp(p.lift, inPath ? 1 : 0, Math.min(1, dt * 14));
+  // v2.2 RIPE: a heartbeat glow (lub-dub) that beats faster the closer the slime is to its pop line
+  p.ripe = ripe;
+  if (ripe) {
+    const k = clamp((p.mass - 5) / Math.max(1, popLine() - 5), 0, 1), hz = 1.1 + 1.5 * k;
+    p.bph = ((p.bph || Math.random()) + dt * hz) % 1;
+    const b1 = Math.max(0, Math.sin(p.bph * TAU)), b2 = Math.max(0, Math.sin((p.bph - 0.2) * TAU));
+    p.beat = Math.min(1, Math.pow(b1, 6) + 0.6 * Math.pow(b2, 6)); p.bk = k;
+  } else p.beat = 0;
+  // springs: scale (boing), squash, wobble modes
+  const sT = slimeR(p.dm) / R1 * (1 + p.lift * 0.08) * (p.marked ? 1.14 : 1) * (p.state === 'caught' ? 1.15 : 1) * (1 + p.beat * (0.025 + 0.03 * (p.bk || 0)));
+  p.sv += ((sT - p.s) * 230 - p.sv * 11) * dt; p.s += p.sv * dt;
+  const breathe = Math.sin(T * 2.2 + p.ph) * 0.025;
+  p.qv += ((breathe - p.q) * 190 - p.qv * 8.5) * dt; p.q += p.qv * dt; p.q = clamp(p.q, -0.45, 0.55);
+  p.v1 += (-p.e1 * 260 - p.v1 * 7.5) * dt; p.e1 += p.v1 * dt;
+  p.v2 += (-p.e2 * 260 - p.v2 * 7.5) * dt; p.e2 += p.v2 * dt;
+  p.v3 += (-p.a3 * 420 - p.v3 * 8) * dt; p.a3 += p.v3 * dt;
+  { const m = Math.hypot(p.e1, p.e2), mx = p.mass >= 3 ? 0.36 : 0.28; if (m > mx) { p.e1 *= mx / m; p.e2 *= mx / m; p.v1 *= 0.6; p.v2 *= 0.6; } }
+  p.a3 = clamp(p.a3, -0.2, 0.2);
+  if (p.pulse > 0) p.pulse = Math.max(0, p.pulse - dt * 4.5);
+  p.st = lerp(p.st, 0, Math.min(1, dt * 6));
+  if (ripe) { p.v1 += Math.sin(T * 8 + p.ph) * dt * 9; p.qv += Math.sin(T * 5.5 + p.ph) * dt * 5; }
+  if (G.fever && Math.random() < dt * 0.6) kick(p, 0.5);
+  if (Math.random() < dt * 0.12) kick(p, 0.35);
+  p.glow = lerp(p.glow, inPath ? 0.85 : ripe ? 0.45 + 0.5 * p.beat : G.fever ? 0.45 : 0, Math.min(1, dt * (ripe ? 18 : 10)));
+  p.flash = Math.max(0, p.flash - dt * 2.5);
+  p.blink -= dt; if (p.blink < 0) { p.blinkOn = 0.12; p.blink = 2 + Math.random() * 5; } p.blinkOn = Math.max(0, p.blinkOn - dt);
+  // eyes look at the finger while traced
+  const lx = inPath ? clamp((G.fx - p.x) / 30, -1, 1) : 0, ly = inPath ? clamp((G.fy - p.y) / 30, -1, 1) : 0;
+  p.lookX = lerp(p.lookX, lx, Math.min(1, dt * 10)); p.lookY = lerp(p.lookY, ly, Math.min(1, dt * 10));
+  if (p.state === 'fall') {
+    if (p.delay > 0) { p.delay -= dt; return; }
+    p.vy = Math.min(560, p.vy + 1100 * dt); p.y += p.vy * dt;
+    if (p.y >= p.ty) {
+      const v = p.vy; p.y = p.ty; p.vy = v * 0.1; p.state = 'idle';
+      p.qv += v * 0.004; kickDir(p, 1, 0, Math.min(7, v * 0.014)); if (v > 120) SFX.land();
+      // a hard landing jostles the slime underneath (prototype 1)
+      if (v > 140 && p.gy < N - 1) { const q = G.board[idx(p.gx, p.gy + 1)]; if (q && q.state === 'idle') { q.vy += v * 0.05; kickDir(q, 1, 0, v * 0.006); } }
+    } else { p.q = lerp(p.q, -0.12, Math.min(1, dt * 8)); }
+  } else if (p.state === 'slide') {
+    p.mt += dt; const t = Math.min(1, p.mt / p.mdur), e = 1 - Math.pow(1 - t, 3);
+    p.x = lerp(p.fx, cellX(p.gx), e); p.y = lerp(p.fy, p.ty, e) - Math.sin(t * Math.PI) * 10;
+    if (t >= 1) { p.x = cellX(p.gx); p.y = p.ty; p.vx = p.vy = 0; p.state = 'idle'; p.qv += 1.2; }
+  } else if (p.state === 'caught') {
+    p.delay -= dt; if (p.delay <= 0) burstNormal(p);
+  }
+}
+/* ---------------- BODIES (from prototype 1) ---------------- */
+function ropePoints() {
+  const rp = G.rope; if (!rp || !G.drag) return [];
+  const ch = chainPieces(), k = ch.length; if (!k) return [];
+  const P = [];
+  for (let i = 0; i < k; i++) {
+    const a = ch[i]; P.push({ x: a.x, y: a.y, r: 0, b: a });
+    const q = i < k - 1 ? ch[i + 1] : rp.tip, sg = rp.segs[i];
+    if (i === k - 1 && Math.hypot(rp.tip.x - a.x, rp.tip.y - a.y) < 3) break;
+    if (sg) sg.o.forEach((o, j) => { const t = (j + 1) / 5; P.push({ x: lerp(a.x, q.x, t) + o.x, y: lerp(a.y, q.y, t) + o.y, r: 0 }); });
+    if (i === k - 1) P.push({ x: rp.tip.x, y: rp.tip.y, r: 0, tip: 1 });
+  }
+  let len = 0; for (let i = 1; i < P.length; i++) len += Math.hypot(P[i].x - P[i - 1].x, P[i].y - P[i - 1].y);
+  const area = k * Math.PI * R1 * R1;
+  // the same amount of slime spread over a longer path gets thinner
+  const w = clamp(0.5 * area / (len + R1 * 1.5), 5.5, R1 * 0.94), M = P.length - 1 || 1;
+  for (let i = 0; i < P.length; i++) {
+    const p = P[i], u = i / M; let r = w;
+    if (p.b) r = k === 1 ? R1 * p.b.s * 0.95 : w + Math.max(0, slimeR(p.b.mass) - R1) * 0.62 + (p.b.pulse || 0) * 4.5;
+    else { const seg = i % 5; r = w * (1 - 0.13 * Math.sin(Math.PI * seg / 5)); }
+    if (k > 1) r *= 1 + rp.sag * (0.30 * Math.sin(Math.PI * u) - 0.10);
+    if (p.tip) r = Math.min(r, k === 1 ? 11 : w * 0.96);
+    p.r = r;
+  }
+  for (let i = 1; i < P.length - 1; i++) if (!P[i].b) { const a = P[i - 1], b = P[i + 1], e = Math.max(a.b ? a.r : 0, b.b ? b.r : 0); if (e > P[i].r) P[i].r = lerp(P[i].r, e, 0.45); }
+  for (let q = 0; q < 2; q++) for (let i = 1; i < P.length - 1; i++) { P[i].x = (P[i - 1].x + P[i].x * 2 + P[i + 1].x) / 4; P[i].y = (P[i - 1].y + P[i].y * 2 + P[i + 1].y) / 4; }
+  return P;
+}
+function snapPoints(sn) {
+  const u = Math.pow(clamp(sn.t / sn.dur, 0, 1), 1.75), Nn = sn.path.length - 1, ddx = sn.m.x - sn.ex, ddy = sn.m.y - sn.ey, out = [], f = u * Nn;
+  const ex = sn.ex, ey = sn.ey, sx = sn.path[0].x, sy = sn.path[0].y;
+  const pt = q => {
+    const i = Math.min(Nn - 1, Math.max(0, Math.floor(q))), t = q - i, a = sn.path[i], b = sn.path[Math.min(Nn, i + 1)], w = q / Nn;
+    let x = lerp(a.x, b.x, t), y = lerp(a.y, b.y, t); const lx = lerp(sx, ex, w), ly = lerp(sy, ey, w), z = u * 0.35;
+    x = lerp(x, lx, z); y = lerp(y, ly, z); return { x: x + ddx * w, y: y + ddy * w, r: lerp(a.r, b.r, t) * (1 - 0.38 * u) };
+  };
+  if (Nn > 0) { const h = pt(f); h.r = Math.min(R1 * 1.15, h.r + 3.5 + u * 5); h.head = 1; out.push(h); for (let q = Math.floor(f) + 1; q <= Nn; q++) out.push(pt(q)); }
+  if (sn.tail.length > 1 && u < 0.5) { const Tn = sn.tail.length - 1, g = u * 2; for (let i = Math.floor(g * Tn); i <= Tn; i++) { const p = sn.tail[i]; out.push({ x: p.x + ddx, y: p.y + ddy, r: p.r * (1 - 0.5 * g) }); } }
+  out.push({ x: sn.m.x, y: sn.m.y, r: lerp(sn.from, sn.to, u * 0.7), blob: 1 });
+  return out;
+}
+function ropeStep(h) {
+  const rp = G.rope; if (!rp || !G.drag) return;
+  const ch = chainPieces(), k = ch.length, l = ch[k - 1];
+  const mv = Math.hypot(G.fx - rp.fpx, G.fy - rp.fpy) / h; rp.fpx = lerp(rp.fpx, G.fx, 0.3); rp.fpy = lerp(rp.fpy, G.fy, 0.3);
+  if (mv < 45) rp.still += h; else rp.still = 0;
+  const want = rp.still > SAG_WAIT ? 1 - Math.pow(1 - clamp((rp.still - SAG_WAIT) / SAG_TIME, 0, 1), 2) : 0;
+  rp.sagV += ((want - rp.sag) * 90 - rp.sagV * 11) * h; rp.sag += rp.sagV * h;
+  const dx = G.fx - l.x, dy = G.fy - l.y, d = Math.hypot(dx, dy) || 1e-3, L = d < 24 ? d : 24 + 18 * (1 - Math.exp(-(d - 24) / 18));
+  const tx = l.x + dx / d * L, ty = l.y + dy / d * L;
+  rp.tip.vx += ((tx - rp.tip.x) * 1500 - rp.tip.vx * 48) * h; rp.tip.vy += ((ty - rp.tip.y) * 1500 - rp.tip.vy * 48) * h;
+  rp.tip.x += rp.tip.vx * h; rp.tip.y += rp.tip.vy * h;
+  const Nn = Math.max(1, k - 1 + (L > 8 ? 1 : 0)), big = Math.min(1, Nn / 2);
+  rp.segs.forEach((sg, i) => sg.o.forEach((o, j) => {
+    const w = (i + (j + 1) / 5) / Nn, tyy = rp.sag * big * (SAG_SEG * Math.sin(Math.PI * (j + 1) / 5) + (w < 1 ? SAG_ALL * Math.sin(Math.PI * w) : 0));
+    o.vx += (-o.x * 300 - o.vx * 8) * h; o.vy += ((tyy - o.y) * 300 - o.vy * 8) * h;
+    const a = ch[i]; if (a) { o.vx += (a.vx - o.ax) * -0.35; o.vy += (a.vy - o.ay) * -0.35; o.ax = a.vx; o.ay = a.vy; }
+    o.x += o.vx * h; o.y += o.vy * h;
+  }));
+  ch.forEach((b, i) => {
+    const w = i / Nn; b.tx = 0; b.ty2 = rp.sag * big * SAG_ALL * Math.sin(Math.PI * w);
+    if (i === k - 1) { b.tx = (rp.tip.x - cellX(b.gx)) * 0.13; b.ty2 += (rp.tip.y - cellY(b.gy)) * 0.13; }
+    else if (i === 0 && k > 1) { b.tx = (ch[1].x - b.x) * 0.12; b.ty2 += (ch[1].y - b.y) * 0.12; }
+  });
+}
+let ROPES = [];
+function physics(dt) {
+  const inChain = new Set(G.drag ? chainPieces() : []);
+  const ps = G.pieces.filter(p => p.state === 'idle' || p.state === 'caught' || p.state === 'eat');
+  const falling = G.pieces.filter(p => p.state === 'fall' && p.delay <= 0);
+  const n = Math.max(1, Math.ceil(dt * 120)), h = dt / n;
+  for (let sub = 0; sub < n; sub++) {
+    ropeStep(h);
+    for (const p of falling) { p.vx += ((cellX(p.gx) - p.x) * HOME_K - p.vx * DAMP) * h; p.x += p.vx * h; }
+    for (const p of ps) {
+      const c = inChain.has(p), hx = cellX(p.gx) + (c ? p.tx : 0), hy = cellY(p.gy) + (c ? p.ty2 : 0);
+      p.vx += ((hx - p.x) * HOME_K - p.vx * DAMP) * h; p.vy += ((hy - p.y) * HOME_K - p.vy * DAMP) * h;
+    }
+    // bodies push each other and squash where they meet
+    for (let i = 0; i < ps.length; i++) {
+      const a = ps[i]; if (inChain.has(a) || a.state === 'eat') continue;
+      for (let j = i + 1; j < ps.length; j++) {
+        const b = ps[j]; if (inChain.has(b) || b.state === 'eat') continue;
+        const dx = b.x - a.x, dy = b.y - a.y; if (dx > 72 || dx < -72 || dy > 72 || dy < -72) continue;
+        const Ra = R1 * a.s, Rb = R1 * b.s, d = Math.hypot(dx, dy) || 0.01, o = (Ra + Rb) * CONTACT - d; if (o <= 0) continue;
+        const f = PUSH_K * Math.min(o, 18) * h, ma = Ra * Ra, mb = Rb * Rb, sm = ma + mb, ux = dx / d, uy = dy / d;
+        a.vx -= ux * f * 2 * mb / sm; a.vy -= uy * f * 2 * mb / sm; b.vx += ux * f * 2 * ma / sm; b.vy += uy * f * 2 * ma / sm;
+        const q = o * 2.2 * h * 10; kickDir(a, dx, dy, -q * R1 / Ra); kickDir(b, dx, dy, -q * R1 / Rb);
+      }
+    }
+    // the stretched body shoves other slimes aside; same-colour ones lean in
+    for (const Rp of ROPES) for (const p of Rp.p) for (const b of ps) {
+      if (inChain.has(b) || b.state === 'eat') continue;
+      const Rb = R1 * b.s, dx = b.x - p.x, dy = b.y - p.y, m = p.r + Rb * 0.95 + (p.tip || p.head ? 9 : 5);
+      if (dx > m || dx < -m || dy > m || dy < -m) continue; const d = Math.hypot(dx, dy) || 0.01, o = m - d; if (o <= 0) continue;
+      if (Rp.live && b.col === Rp.c && !p.tip) { b.vx -= dx / d * 150 * h; b.vy -= dy / d * 150 * h; kickDir(b, dx, dy, 3 * h); continue; }
+      const f = Math.min(o, 16) * (p.tip || p.head ? 380 : 135) * h; b.vx += dx / d * f; b.vy += dy / d * f; kickDir(b, dx, dy, -o * (p.tip || p.head ? 7 : 2.4) * h);
+    }
+    for (const p of ps) {
+      p.x += p.vx * h; p.y += p.vy * h;
+      const lx = R1 * p.s * 0.72; if (p.x < BX - 2 + lx) { p.x = BX - 2 + lx; p.vx *= -0.3; } if (p.x > BX + BW + 2 - lx) { p.x = BX + BW + 2 - lx; p.vx *= -0.3; } if (p.y > BY + BW + 2 - lx * 0.8) { p.y = BY + BW + 2 - lx * 0.8; p.vy *= -0.3; } if (p.y < BY + lx * 1.05) { p.y = BY + lx * 1.05; p.vy *= -0.3; }
+    }
+  }
+}
+function buildRopes() {
+  ROPES = [];
+  if (G.drag && G.rope && G.path.length) ROPES.push({ p: ropePoints(), c: G.board[G.path[0]].col, live: 1, face: G.board[G.path[0]] });
+  for (const sn of G.snaps) ROPES.push({ p: snapPoints(sn), c: sn.c, sn, face: sn.m });
+}
+// where two bodies overlap, each is cut flat at the meeting line (the "packed in" look)
+function buildContacts() {
+  const vis = G.pieces.filter(p => p.cts && (p.state === 'idle' || p.state === 'caught' || p.state === 'slide' || (p.state === 'fall' && p.delay <= 0)) && !(G.drag && G.path.some(i => G.board[i] === p)));
+  for (const p of vis) p.cts.length = 0;
+  for (let i = 0; i < vis.length; i++) for (let j = i + 1; j < vis.length; j++) {
+    const a = vis[i], b = vis[j], Ra = R1 * a.s, Rb = R1 * b.s, ay = a.y - 0.1 * Ra, by = b.y - 0.1 * Rb;
+    const dx = b.x - a.x, dy = by - ay, d = Math.hypot(dx, dy);
+    if (d >= (Ra + Rb) * 1.5 || d < 1) continue;  // wobbling bodies reach past their radius
+    const ux = dx / d, uy = dy / d;
+    a.cts.push([ux, uy, Math.max(Ra * 0.6, (d + Ra - Rb) / 2)]);
+    b.cts.push([-ux, -uy, Math.max(Rb * 0.6, (d + Rb - Ra) / 2)]);
+  }
+}
+function update(dt) {
+  T += dt;
+  if (SCREEN === 'title') { titleUpdate(dt); return; }
+  if (SCREEN !== 'game' || !G) return;
+  if (G.paused) return;
+  if (G.phase === 'count') {
+    const before = Math.ceil(G.countT); G.countT -= dt; const after = Math.ceil(G.countT);
+    if (after !== before && after > 0 && after <= 3) SFX.count();
+    if (G.countT <= 0) { G.phase = 'play'; SFX.go(); G.banners.push({ text: 'GO!', t: 0, col: '#5ff6ff', dur: 0.7 }); }
+  } else if (G.phase === 'play') {
+    const wasRush = G.time < 10;
+    G.time = Math.max(0, G.time - dt);
+    if (!wasRush && G.time < 10 && G.time > 0) { G.banners.push({ text: 'LAST RUSH!', sub: G.fever ? 'POP AT 3' : 'POP AT 6', t: 0, col: '#ff4f8a', dur: 1.3 }); SFX.rush(); }
+    if (G.time < 10 && Math.ceil(G.time) < G.lastTick && G.time > 0) { G.lastTick = Math.ceil(G.time); SFX.tick(); }
+    if (G.time <= 0) {
+      if (G.drag) cancelTrace();   // a merge still being traced at time up does not count
+      G.phase = 'end'; G.endT = 0; G.banners.push({ text: 'TIME UP!', t: 0, col: '#ffe45f', dur: 1.6 }); SFX.end();
+    }
+  }
+  // jobs (pop timing)
+  for (let k = 0; k < G.jobs.length; k++) G.jobs[k].t -= dt;
+  const due = G.jobs.filter(j => j.t <= 0); G.jobs = G.jobs.filter(j => j.t > 0);
+  for (const j of due) j.fn();
+  for (const p of G.pieces) updatePiece(p, dt);
+  G.pieces = G.pieces.filter(p => p.state !== 'gone');
+  const vdt = dt * vfxTimeScale();
+  updateVfx(dt, vdt);
+  buildRopes();
+  physics(vdt);
+  for (const sn of G.snaps) { sn.t += dt; if (sn.t >= sn.dur) { sn.done = true; land(sn); } }
+  G.snaps = G.snaps.filter(sn => !sn.done);
+  // drips from a resting stretched body
+  if (G.drag && G.rope) {
+    const rp = G.rope;
+    if (rp.sag > 0.9 && G.path.length > 2) { rp.dripT -= dt; if (rp.dripT < 0 && ROPES[0]) { rp.dripT = 0.8; const p = ROPES[0].p.reduce((m, q) => q.y + q.r > m.y + m.r ? q : m); G.drops.push({ x: p.x, y: p.y + p.r, vx: 0, vy: 4, t: 0, l: 0.8, c: ROPES[0].c }); } }
+    else rp.dripT = 0.15;
+  }
+  for (const d of G.drops) { d.t += vdt; d.vy += 260 * vdt; d.x += d.vx * vdt; d.y += d.vy * vdt; }
+  G.drops = G.drops.filter(d => d.t < d.l && d.y < BY + BW + 4);
+  buildContacts();
+  if (G.needRefill && !G.jobs.length && !G.snaps.length && !G.pieces.some(p => p.state === 'caught' || p.state === 'eat')) refill();
+  if (G.needCheck && !busy()) { G.needCheck = false; if (G.time > 0 && !hasMove(G.board)) reshuffle(); }
+  // particles: burst, then get pulled into the galaxy
+  for (const q of G.parts) {
+    q.t += vdt; q.px = q.x; q.py = q.y;
+    if (q.t < q.suck) { q.vx *= Math.pow(0.04, vdt); q.vy *= Math.pow(0.04, vdt); q.vy += 30 * vdt; }
+    else {
+      const dx = SINK.x - q.x, dy = SINK.y - q.y, d = Math.hypot(dx, dy) || 1, pull = 900 + (q.t - q.suck) * 2600;
+      q.vx += (dx / d * pull + (-dy / d) * 300) * vdt; q.vy += (dy / d * pull + (dx / d) * 300) * vdt;
+      q.vx *= Math.pow(0.25, vdt); q.vy *= Math.pow(0.25, vdt);
+      if (d < 5) { q.dead = true; G.sinkE += 0.12; }
+    }
+    q.x += q.vx * vdt; q.y += q.vy * vdt;
+    if (q.t > 3) q.dead = true;
+  }
+  G.parts = G.parts.filter(q => !q.dead);
+  G.sinkE *= Math.pow(0.35, dt);
+  for (const r of G.rings) r.t += vdt; G.rings = G.rings.filter(r => r.t < 0.45);
+  for (const p of G.pops) p.t += dt; G.pops = G.pops.filter(p => p.t < 1.1);
+  for (const b of G.banners) b.t += dt; G.banners = G.banners.filter(b => b.t < b.dur);
+  G.shown = G.shown + (G.score - G.shown) * Math.min(1, dt * 9); if (Math.abs(G.score - G.shown) < 1) G.shown = G.score;
+  if (G.phase === 'end') {
+    if (!busy() || G.endT > 6) G.endT += dt; // let running chains finish first
+    if (G.endT > 1.4) finishGame();
+  }
+  if (G.shareT > 0) G.shareT -= dt;
+  BGM.mood(G.fever ? 'fever' : G.time < 10 && G.phase === 'play' ? 'rush' : 'normal');
+}
+function finishGame() {
+  G.phase = 'result'; SCREEN = 'result'; G.shown = G.score;
+  if (G.mode === 'daily') {
+    if (SV.daily.date !== G.date) SV.daily = { date: G.date, best: 0 };
+    if (G.score > SV.daily.best) { SV.daily.best = G.score; G.newBest = G.score > 0; }
+  } else if (G.score > SV.best) { SV.best = G.score; G.newBest = G.score > 0; }
+  save();
+}
+function shareText() { return 'I POPPED ' + fmt(G.score) + ' pts in 60s \u2014 can you beat it?'; }
+
+/* ---------------- RENDER: JELLY RASTER ---------------- */
+// The look of the slime lives here: see-through jelly that bends the light behind it (refraction),
+// a thicker rim (fresnel), soft inner light, a bright crescent at the bottom, wet highlights and
+// sealed stardust (prototype 2), on bodies that press flat against each other and a traced chain
+// that turns into one stretchy body (prototype 1).
+const RX0 = 0, RY0 = BY - 48, RW = W, RH = BW + 60;
+const RXmax = RX0 + RW - 1, RYmax = RY0 + RH - 1;
+let RIMG = null, UNDER = null;
+// one jelly pixel. nx, ny: surface normal (x, y), f: squared distance from the middle (0 middle, 1 rim),
+// ux, uy: where to look through the body (refraction)
+function jelly(D, U, o, x, y, nx, ny, f, ux, uy, P, em, aAdd, neon, big9, hk, ripeEm) {
+  const bz = BAY4[(y & 3) * 4 + (x & 3)];
+  const e = Math.sqrt(f), nz = Math.sqrt(1 - f);
+  const lam = -0.45 * nx - 0.6 * ny + 0.66 * nz;
+  const v = 0.36 + 0.55 * lam - 0.22 * Math.max(0, f - 0.6) + bz * 0.2;
+  const tc = v < 0.12 ? P.deep : v < 0.3 ? P.shade : v < 0.47 ? P.mid : v < 0.86 ? P.body : P.lite;
+  let a = 0.48 + 0.45 * e * e * e + bz * 0.12 + aAdd;
+  a = a < 0.55 ? 0.5 : a < 0.7 ? 0.64 : a < 0.85 ? 0.78 : 0.92;
+  ux = ux | 0; uy = uy | 0; if (ux < RX0) ux = RX0; else if (ux > RXmax) ux = RXmax; if (uy < RY0) uy = RY0; else if (uy > RYmax) uy = RYmax;
+  const uo = ((uy - RY0) * RW + (ux - RX0)) * 4, B = P.body;
+  const r0 = U[uo] * B[0] / 204 + B[0] * 0.1, g0 = U[uo + 1] * B[1] / 204 + B[1] * 0.1, b0 = U[uo + 2] * B[2] / 204 + B[2] * 0.1;
+  let rr = r0 * (1 - a) + tc[0] * a, gg = g0 * (1 - a) + tc[1] * a, bb = b0 * (1 - a) + tc[2] * a;
+  if (ny > 0.22 && e > 0.5 && e < 0.86 && nx > -0.45 && nx < 0.6 && bz < 0.25) { rr = (rr + P.lite[0]) * 0.5; gg = (gg + P.lite[1]) * 0.5; bb = (bb + P.lite[2]) * 0.5; }
+  if (nx * 0.55 + ny * 0.7 > 0.42 && e > 0.84) { rr = P.rim[0]; gg = P.rim[1]; bb = P.rim[2]; }
+  const gx = (nx + 0.42) / 0.27, gy = (ny + 0.47) / 0.15, gq = gx * gx + gy * gy;
+  if (gq < 1) { rr = P.hi[0]; gg = P.hi[1]; bb = P.hi[2]; }
+  else if (gq < 2.4 && bz < (2.4 - gq) / 1.4 - 0.5) { rr = (rr + P.hi[0]) * 0.5; gg = (gg + P.hi[1]) * 0.5; bb = (bb + P.hi[2]) * 0.5; }
+  if (big9 && ((nx + 0.5) / 0.09) ** 2 + ((ny + 0.5) / 0.065) ** 2 < 1) { rr = gg = bb = 255; }
+  if (big9 && ((nx - 0.56) / 0.075) ** 2 + ((ny + 0.28) / 0.055) ** 2 < 1) { rr = gg = bb = 255; }
+  if (e < 0.9) { const hs = (Math.imul(x + hk, 73856093) ^ Math.imul(y + 89, 19349663)) >>> 0; if (hs % 83 === 0 && ((hs >>> 9) + Math.floor(T * 2.4)) % 4 !== 0) { rr = P.speck[0]; gg = P.speck[1]; bb = P.speck[2]; } }
+  const m = em + ripeEm * (1 - e);
+  if (m > 0) { const nc = neon || P.hi; rr += (nc[0] - rr) * m; gg += (nc[1] - gg) * m; bb += (nc[2] - bb) * m; }
+  D[o] = rr; D[o + 1] = gg; D[o + 2] = bb;
+}
+function haloPix(D, o, x, y, w, nc) {
+  const bz = BAY4[(y & 3) * 4 + (x & 3)];
+  if (w + bz * 0.6 > 0.35) { const kk = Math.min(0.7, w * 0.8); D[o] += (nc[0] - D[o]) * kk; D[o + 1] += (nc[1] - D[o + 1]) * kk; D[o + 2] += (nc[2] - D[o + 2]) * kk; }
+}
+function rasterSlime(D, U, p) {
+  const P = PAL[p.col];
+  const R = R1 * p.s;
+  if (R < 1) return;
+  const sx = 1 + p.q, sy = 1 / (1 + p.q);
+  const Rx = R * sx, Ry = R * sy;
+  const cx = p.x, cy = p.y + R * (1 - sy) * 0.7;
+  const glowPx = p.glow > 0.05 || p.flash > 0.05 ? 4 : 0;
+  const e1 = p.e1, e2 = p.e2, a3 = p.a3, pid = p.id * 13 - Math.round(cx);
+  const kmax = 1 + Math.hypot(e1, e2) + Math.abs(a3);
+  const extX = Rx * kmax * 1.05 + glowPx + 2, extT = Ry * kmax + glowPx + 2, extB = Ry * kmax * 0.82 + glowPx + 2;
+  const x0 = Math.max(RX0, Math.floor(cx - extX)), x1 = Math.min(RXmax, Math.ceil(cx + extX));
+  const y0 = Math.max(RY0, Math.floor(cy - extT)), y1 = Math.min(RYmax, Math.ceil(cy + extB));
+  const c3p = Math.cos(p.p3), s3p = Math.sin(p.p3);
+  const edge = (1 + 1.25 / R) * (1 + 1.25 / R), halo = (1 + (glowPx + 0.5) / R) * (1 + (glowPx + 0.5) / R);
+  const fever = !!(G && G.fever), neon = fever ? P.neon : null;
+  const em = (p.flash * 0.7) + (fever ? 0.12 : 0), ripeEm = p.glow * 0.1 + (p.beat || 0) * 0.3, pglow = p.glow, pflash = p.flash, aAdd = fever ? 0.05 : 0;
+  const sqE = Math.sqrt(edge), sqH = Math.sqrt(halo), big9 = R >= 9;
+  const lineC = (pglow > 0.5 || fever) ? (pglow > 0.7 ? P.white : P.neon) : P.line;
+  const haloC = pflash > pglow ? P.white : P.neon, hg = pglow > pflash ? pglow : pflash;
+  const cts = p.cts || [], nc = cts.length, cyc = 0.1 * Ry;
+  let pmin = 1e9; for (let i = 0; i < nc; i++) if (cts[i][2] < pmin) pmin = cts[i][2]; pmin -= cyc + 0.5;
+  for (let y = y0; y <= y1; y++) {
+    const py = y + 0.5 - cy;
+    for (let x = x0; x <= x1; x++) {
+      const px = x + 0.5 - cx;
+      const r = Math.sqrt(px * px + py * py) + 1e-6, c = px / r, s = py / r;
+      const c2 = c * c - s * s, s2 = 2 * c * s, c3 = c * (4 * c * c - 3), s3 = s * (3 - 4 * s * s);
+      const k = 1 + e1 * c2 + e2 * s2 + a3 * (c3 * c3p + s3 * s3p);
+      const nx = px / (Rx * k), ny = py / (Ry * k);
+      let f;
+      if (ny < 0) f = nx * nx + ny * ny;
+      else { const t = ny / 0.8, t2 = t * t; f = nx * nx * (1 + 0.15 * t2) + t2 * (0.45 + 0.55 * t2); }
+      const o = ((y - RY0) * RW + (x - RX0)) * 4;
+      if (nc && r > pmin && f < halo) {
+        // pressed flat against a neighbour: nothing beyond the meeting line, a dark seam on it
+        let ms = -9; for (let i = 0; i < nc; i++) { const q = cts[i], sd = px * q[0] + (py + cyc) * q[1] - q[2]; if (sd > ms) ms = sd; }
+        if (ms > 0) { if (ms < 1.3 && f < edge) { D[o] = lineC[0]; D[o + 1] = lineC[1]; D[o + 2] = lineC[2]; } continue; }
+      }
+      if (f < 1) jelly(D, U, o, x, y, nx, ny, f, cx + px * 0.55 - nx * 1.5 + 0.5, cy + py * 0.55 - ny * 1.5 + 0.5, P, em, aAdd, neon, big9, pid, ripeEm);
+      else if (f < edge) { D[o] = lineC[0]; D[o + 1] = lineC[1]; D[o + 2] = lineC[2]; }
+      else if (glowPx && f < halo) haloPix(D, o, x, y, (1 - (Math.sqrt(f) - sqE) / (sqH - sqE)) * hg, haloC);
+    }
+  }
+}
+// one continuous stretchy body: soft union of circles along the chain (prototype 1 splatRope),
+// shaded with the same jelly as single slimes
+let RF = new Float32Array(1);
+function rasterRope(D, U, pts, col, glow, hk) {
+  if (!pts.length) return;
+  const P = PAL[col], q = [];
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i]; q.push(p); const n = pts[i + 1];
+    if (n && !n.blob) { const d = Math.hypot(n.x - p.x, n.y - p.y), k = Math.min(5, Math.floor(d / 4)); if (d < 40) for (let j = 1; j <= k; j++) q.push({ x: lerp(p.x, n.x, j / (k + 1)), y: lerp(p.y, n.y, j / (k + 1)), r: lerp(p.r, n.r, j / (k + 1)) }); }
+  }
+  const gp = glow > 0.05 ? 4 : 0;
+  let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, rs = 0, rn = 0;
+  for (const p of q) { const e = p.r + 6 + gp; x0 = Math.min(x0, p.x - e); x1 = Math.max(x1, p.x + e); y0 = Math.min(y0, p.y - e); y1 = Math.max(y1, p.y + e); if (!p.blob) { rs += p.r; rn++; } }
+  x0 = Math.max(RX0 + 1, Math.floor(x0)); x1 = Math.min(RXmax - 1, Math.ceil(x1)); y0 = Math.max(RY0 + 1, Math.floor(y0)); y1 = Math.min(RYmax - 1, Math.ceil(y1));
+  if (x1 < x0 || y1 < y0) return;
+  const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+  if (RF.length < bw * bh) RF = new Float32Array(bw * bh * 2);
+  const F = RF; F.fill(-9, 0, bw * bh);
+  for (const p of q) {
+    const e = p.r + 4, a0 = Math.max(x0, Math.floor(p.x - e)), a1 = Math.min(x1, Math.ceil(p.x + e)), b0 = Math.max(y0, Math.floor(p.y - e)), b1 = Math.min(y1, Math.ceil(p.y + e));
+    for (let y = b0; y <= b1; y++) {
+      const v = y + 0.5 - p.y; let i = (y - y0) * bw + (a0 - x0);
+      for (let x = a0; x <= a1; x++, i++) {
+        const u = x + 0.5 - p.x, g = p.r - Math.sqrt(u * u + v * v); if (g < -6) continue;
+        const ov = F[i], df = g - ov;
+        if (df > 3) F[i] = g; else if (df > -3) { const hh = (3 - Math.abs(df)) / 3; F[i] = (g > ov ? g : ov) + hh * hh * 0.32; }
+      }
+    }
+  }
+  const Rref = clamp(rn ? rs / rn : R1, 6, R1), kH = 1 / (Rref * 0.8);
+  const fever = !!(G && G.fever), neon = fever ? P.neon : null, em = fever ? 0.12 : 0, aAdd = fever ? 0.05 : 0;
+  const lineC = glow > 0.7 ? P.white : glow > 0.3 || fever ? P.neon : P.line, big9 = Rref >= 9;
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      const i = (y - y0) * bw + (x - x0), g = F[i] + 1;
+      if (g <= -1.25) { if (gp && g > -1.25 - gp) haloPix(D, ((y - RY0) * RW + (x - RX0)) * 4, x, y, (1 - (-1.25 - g) / gp) * glow, P.neon); continue; }
+      const o = ((y - RY0) * RW + (x - RX0)) * 4;
+      if (g <= 0) { D[o] = lineC[0]; D[o + 1] = lineC[1]; D[o + 2] = lineC[2]; continue; }
+      const H = Math.min(1, g * kH), e = 1 - H, f = e * e;
+      const l = x > x0 ? F[i - 1] : F[i], r = x < x1 ? F[i + 1] : F[i], u = y > y0 ? F[i - bw] : F[i], d = y < y1 ? F[i + bw] : F[i];
+      let gx = r - l, gy = d - u; const gl = Math.hypot(gx, gy) || 1; gx /= gl; gy /= gl;
+      const nx = -gx * e, ny = -gy * e;
+      jelly(D, U, o, x, y, nx, ny, Math.min(0.999, f), x - nx * Rref * 0.45 + 0.5, y - ny * Rref * 0.45 + 0.5, P, em, aAdd, neon, big9, hk, glow * 0.06);
+    }
+  }
+}
+function slimeOrder(a, b) { return (a.dm - b.dm) || (a.y - b.y); }
+function drawSlimes() {
+  // soft shadows first
+  const hidden = new Set(G.drag ? chainPieces() : []);
+  ctx.globalAlpha = 0.35;
+  for (const p of G.pieces) { if ((p.state === 'fall' && p.delay > 0) || hidden.has(p) || p.state === 'eat') continue; const R = R1 * p.s; fellipse(ctx, p.x, Math.min(p.y, cellY(p.gy)) + R * 0.72, R * 0.9, Math.max(1, R * 0.22), '#000008'); }
+  for (const Rp of ROPES) for (let i = 0; i < Rp.p.length; i += 3) { const p = Rp.p[i]; fellipse(ctx, p.x, Math.min(p.y + p.r * 0.8 + 3, BY + BW), p.r * 0.7, Math.max(1, p.r * 0.18), '#000008'); }
+  ctx.globalAlpha = 1;
+  RIMG = ctx.getImageData(RX0, RY0, RW, RH);
+  const D = RIMG.data;
+  if (!UNDER || UNDER.length !== D.length) UNDER = new Uint8ClampedArray(D.length);
+  UNDER.set(D);
+  const vis = G.pieces.filter(p => !(p.state === 'fall' && p.delay > 0) && p.state !== 'gone' && p.state !== 'eat' && !hidden.has(p));
+  const small = vis.filter(p => p.dm < 3).sort(slimeOrder);
+  const big = vis.filter(p => p.dm >= 3).sort(slimeOrder);
+  for (const p of small) rasterSlime(D, UNDER, p);
+  if (big.length || ROPES.length) {
+    UNDER.set(D);
+    for (const p of big) rasterSlime(D, UNDER, p);
+    for (const Rp of ROPES) rasterRope(D, UNDER, Rp.p, Rp.c, Rp.live ? 0.8 : 0.35, (Rp.live ? 7 : (Rp.sn ? Rp.sn.id * 13 : 3)));
+  }
+  ctx.putImageData(RIMG, RX0, RY0);
+  const order = small.concat(big);
+  for (let i = 0; i < order.length; i++) {
+    const p = order[i];
+    let covered = false;
+    for (let j = i + 1; j < order.length; j++) { const q = order[j], Rq = R1 * q.s; if (Math.hypot(q.x - p.x, q.y - p.y) < Rq * 0.85) { covered = true; break; } }
+    if (!covered) for (const Rp of ROPES) { for (const q of Rp.p) if (Math.hypot(q.x - p.x, q.y - p.y) < q.r * 0.8) { covered = true; break; } if (covered) break; }
+    if (!covered) drawFace(p);
+  }
+  // the stretched body keeps the face of the slime it started from
+  for (const Rp of ROPES) {
+    const p0 = Rp.p[0]; if (!p0) continue;
+    const one = Rp.live && G.path.length === 1, f = Rp.face;
+    const R = one ? R1 * f.s : clamp(p0.r, 12, 18.5);
+    const moving = Rp.live ? (G.rope && G.rope.still < 0.5) : true;
+    drawFace({ x: p0.x, y: p0.y, s: R / R1, q: 0, col: Rp.c, mass: 1, ph: f.ph, blinkOn: 0, state: 'idle', marked: false,
+      lookX: Rp.live ? clamp((G.fx - p0.x) / 30, -1, 1) : 0, lookY: Rp.live ? clamp((G.fy - p0.y) / 30, -1, 1) : 0, open: !one || moving });
+  }
+}
+const GRIN = new Map();
+function grinCached(cx, top, hw, dep, t, lineCol) {
+  if (hw < 2.6) { drawGrin(ctx, cx, top, hw, dep, t, lineCol); return; }
+  const P = 1 / 0.7, fr = Math.floor((((t % P) + P) % P) / P * 16);
+  const hq = Math.round(hw * 2) / 2, dq = Math.round(dep * 2) / 2, key = hq + '|' + dq + '|' + lineCol + '|' + fr;
+  let e = GRIN.get(key);
+  if (!e) {
+    if (GRIN.size > 900) GRIN.clear();
+    const Wd = Math.ceil(hq) + 3, Ht = Math.ceil(dq) + Math.ceil(dq * 0.2) + 6, oy = Math.ceil(dq * 0.2) + 3;
+    const [c, x] = mkCanvas(Wd * 2 + 1, Ht);
+    drawGrin(x, Wd, oy, hq, dq, fr / 16 * P, lineCol);
+    e = { c, ox: Wd, oy }; GRIN.set(key, e);
+  }
+  ctx.drawImage(e.c, Math.round(cx) - e.ox, Math.round(top) - e.oy);
+}
+function drawFace(p) {
+  const R = R1 * p.s; if (R < 4) return;
+  const sx = 1 + p.q, sy = 1 / (1 + p.q), Rx = R * sx, Ry = R * sy;
+  const cx = Math.round(p.x), cy = Math.round(p.y + R * (1 - sy) * 0.7);
+  const ex = Math.max(2, Math.round(0.3 * Rx)), ey = Math.round(-0.42 * Ry);
+  const lx = Math.round(p.lookX * 1.4), ly = Math.round(p.lookY * 1.2);
+  const closed = p.state === 'caught' || p.marked || p.blinkOn > 0;
+  for (const s of [-1, 1]) {
+    const ecx = cx + s * ex + lx, ecy = cy + ey + ly;
+    if (closed) {
+      ctx.fillStyle = '#0b0a1e';
+      if (p.marked || p.state === 'caught') { ctx.fillRect(ecx - 1, ecy - 1, 1, 1); ctx.fillRect(ecx, ecy, 1, 1); ctx.fillRect(ecx + 1, ecy - 1, 1, 1); }
+      else ctx.fillRect(ecx - 1, ecy, 3, 1);
+    } else {
+      const erx = Math.max(0.6, 0.085 * Rx), ery = Math.max(1, 0.12 * Ry);
+      fellipse(ctx, ecx, ecy, erx, ery, '#0b0a1e');
+      if (ery >= 2.2) { ctx.fillStyle = '#ffffff'; ctx.fillRect(ecx - Math.round(erx * 0.4), ecy - Math.round(ery * 0.5), 1, 1); }
+    }
+  }
+  const mo = p.open ? 0.8 : p.marked ? 0.8 : 0;
+  grinCached(cx + lx, cy + Math.round(-0.14 * Ry) + ly, 0.34 * Rx * (1 + mo * 0.2), 0.34 * Ry * (1 + mo * 0.7), T + p.ph, COLS[p.col].line);
+  // MASS badge on merged slimes, so growing toward the pop line is easy to read
+  if (p.mass >= 3) {
+    const txt = String(p.mass), bw = textW(txt, 1) + 4, bx = cx + Math.round(Rx * 0.62) - 2, by = cy + Math.round(Ry * 0.42);
+    const hot = p.mass >= popLine() || p.marked, ripe = p.mass >= 6;
+    ctx.fillStyle = '#05040f'; ctx.fillRect(bx - 1, by - 1, bw + 2, 11);
+    ctx.fillStyle = hot ? '#ffe45f' : ripe ? COLS[p.col].neon : COLS[p.col].line; ctx.fillRect(bx, by, bw, 9);
+    ptext(ctx, txt, bx + 2, by + 1, hot ? '#3a2400' : '#ffffff', 1, 0);
+  }
+  // ripe: a little sweat sparkle
+  if (p.mass >= 6 && p.mass < popLine() && Math.sin(T * 6 + p.ph) > 0.2) sparkle(ctx, cx + Math.round(Rx * 0.8), cy - Math.round(Ry * 0.9), 1, '#ffffff');
+}
+
+/* ---------------- RENDER: GAME ---------------- */
+function drawTrace() {
+  if (!G.drag || !G.path.length) return;
+  const col = COLS[G.board[G.path[0]].col];
+  // MASS bubble at the finger
+  const m = pathMass(), line = popLine(), ok = m >= 3 && G.path.length >= 2, pop = ok && m >= line;
+  const bx = clamp(G.fx, 20, W - 20), by = clamp(G.fy - 26, BY - 30, H - 20);
+  const txt = String(m), sc = 2, w = textW(txt, sc) + 8;
+  ctx.fillStyle = '#0a0820'; ctx.fillRect(bx - w / 2 - 1, by - 2, w + 2, 18);
+  ctx.fillStyle = pop ? '#ffe45f' : ok ? col.neon : '#5a608e'; ctx.fillRect(bx - w / 2, by - 1, w, 16);
+  ctx.fillStyle = '#0a0820'; ctx.fillRect(bx - w / 2 + 1, by, w - 2, 14);
+  ptext(ctx, txt, bx, by + 1, pop ? '#ffe45f' : ok ? '#ffffff' : '#8a90be', sc, 1);
+  const label = pop ? 'POP!' : ok ? '+' + fmt(moveScore(m, 1)) : 'NEED 3';
+  ptext(ctx, label, bx, by + 17, pop ? '#ffe45f' : ok ? col.neon : '#8a90be', 1, 1, '#05040f');
+}
+function drawParts() {
+  for (const d of G.drops) { const c = COLS[d.c], s = d.t / d.l < 0.6 ? 2 : 1; ctx.fillStyle = c.body; ctx.fillRect(Math.round(d.x), Math.round(d.y), s, s); if (s > 1) { ctx.fillStyle = c.hi; ctx.fillRect(Math.round(d.x), Math.round(d.y), 1, 1); } }
+  for (const q of G.parts) {
+    ctx.fillStyle = q.col;
+    if (q.t > q.suck && !LOWQ) { ctx.globalAlpha = 0.45; const n = Math.ceil(Math.hypot(q.x - q.px, q.y - q.py)); for (let s = 0; s < n; s++) ctx.fillRect(Math.round(lerp(q.px, q.x, s / n)), Math.round(lerp(q.py, q.y, s / n)), 1, 1); ctx.globalAlpha = 1; }
+    ctx.fillRect(Math.round(q.x), Math.round(q.y), q.sz, q.sz);
+  }
+  for (const r of G.rings) {
+    const t = r.t / 0.45, rad = lerp(r.r, r.max, 1 - Math.pow(1 - t, 3));
+    ctx.globalAlpha = 1 - t; ringPx(ctx, r.x, r.y, rad, r.col, t < 0.3 ? 2 : 1); ringPx(ctx, r.x, r.y, rad * 0.7, '#ffffff', 1); ctx.globalAlpha = 1;
+  }
+}
+function drawHud() {
+  const rush = G.time < 10 && G.phase !== 'count', fever = G.fever;
+  ptext(ctx, 'SCORE', 8, 6, '#8ab8ff', 1, 0);
+  ptext(ctx, fmt(G.shown), 8, 16, '#ffffff', 2, 0, '#3a2a8a');
+  ptext(ctx, 'TIME', W - 8, 6, rush ? '#ff7aa8' : '#8ab8ff', 1, 2);
+  const tt = G.phase === 'count' ? GAME_TIME : G.time;
+  const tstr = tt < 10 ? tt.toFixed(1) : String(Math.ceil(tt));
+  const pulse = rush && Math.sin(T * 12) > 0;
+  if (rush && G.phase === 'play') {
+    // v2.2: bigger timer on a pink plate, with a kick on every whole second
+    const kick = Math.max(0, 1 - (Math.ceil(tt) - tt) * 6), tw = textW(tstr, 3);
+    ctx.globalAlpha = 0.35 + 0.35 * kick; ctx.fillStyle = '#ff4fa8'; ctx.fillRect(W - 12 - tw, 14, tw + 8, 22); ctx.globalAlpha = 1;
+    ptext(ctx, tstr, W - 8, 15 - Math.round(kick * 1), pulse ? '#ffffff' : '#ffd6ec', 3, 2, '#8a0a4a');
+  } else ptext(ctx, tstr, W - 8, 16, rush ? (pulse ? '#ffffff' : '#ff4f8a') : '#ffffff', 2, 2, rush ? '#ff4f8a' : '#3a2a8a');
+  // time bar
+  const bw = W - 16, fw = Math.round(bw * tt / GAME_TIME);
+  ctx.fillStyle = '#14163a'; ctx.fillRect(8, 34, bw, 4);
+  ctx.fillStyle = rush ? (pulse ? '#ffffff' : '#ff4f8a') : fever ? hsl2hex(T * 200, 90, 65) : '#5ff6ff'; ctx.fillRect(8, 34, fw, 4);
+  if (rush) { ctx.globalAlpha = 0.35; ctx.fillStyle = '#ff4f8a'; ctx.fillRect(7, 33, fw + 2, 6); ctx.globalAlpha = 1; }
+  drawGalaxy(T, G.sinkE, fever);
+  // chain pips / fever
+  if (fever) {
+    ptext(ctx, 'FEVER', 8, 56, hsl2hex(T * 300, 90, 70), 1, 0);
+    ptext(ctx, 'ON!', 8, 66, hsl2hex(T * 300 + 120, 90, 70), 1, 0);
+  } else {
+    ptext(ctx, 'CHAIN', 8, 56, '#8ab8ff', 1, 0);
+    for (let i = 0; i < 4; i++) { ctx.fillStyle = i < G.chainTotal ? '#ff7ad9' : '#24285a'; ctx.fillRect(8 + i * 8, 67, 6, 6); if (i < G.chainTotal) { ctx.fillStyle = '#ffd6f5'; ctx.fillRect(9 + i * 8, 68, 2, 1); } }
+    ptext(ctx, 'TO FEVER', 8, 77, '#4a5290', 1, 0);
+  }
+  const line = popLine();
+  ptext(ctx, 'POP AT', W - 8, 56, '#8ab8ff', 1, 2);
+  ptext(ctx, String(line), W - 8, 66, line < 10 ? (Math.sin(T * 10) > 0 ? '#ffe45f' : '#ff9fd8') : '#ffe45f', 2, 2, '#5a3a10');
+  ptext(ctx, 'MASS', W - 8, 82, '#4a5290', 1, 2);
+  // footer
+  const mode = G.mode === 'daily' ? 'DAILY ' + G.date.slice(5).replace('-', '/') : 'FREE PLAY';
+  ptext(ctx, mode, 8, H - 12, '#4a5290', 1, 0);
+  ptext(ctx, 'QUIT', W - 8, H - 12, '#6a72b0', 1, 2);
+  if (T < 999 && G.phase !== 'end' && G.stats.merges === 0) {
+    ptext(ctx, 'TRACE 3+ OF ONE COLOR', W / 2, BY + BW + 12, '#8ab8ff', 1, 1);
+    ptext(ctx, 'LET GO: THEY GATHER INTO ONE', W / 2, BY + BW + 22, '#8ab8ff', 1, 1);
+    ptext(ctx, 'GROW IT TO 10 AND IT POPS', W / 2, BY + BW + 32, '#ffe45f', 1, 1);
+  }
+}
+function drawPops() {
+  for (const p of G.pops) {
+    const t = p.t / 1.1, y = p.y - 18 * (1 - Math.pow(1 - t, 2));
+    if (t > 0.75 && Math.floor(p.t * 20) % 2) continue;
+    const sc = p.size === 2 && t < 0.12 ? 3 : p.size, hw = textW(p.text, sc) / 2 + 3;
+    const px = clamp(p.x, hw, W - hw);
+    ptext(ctx, p.text, px, y, '#ffffff', sc, 1, p.col);
+    if (p.sub) ptext(ctx, p.sub, clamp(p.x, textW(p.sub, 1) / 2 + 3, W - textW(p.sub, 1) / 2 - 3), y + 8 * sc, p.col, 1, 1, '#05040f');
+  }
+}
+function drawBanners() {
+  for (const b of G.banners) {
+    const t = b.t / b.dur, sc = b.t < 0.08 ? 5 : 4;
+    if (t > 0.8 && Math.floor(b.t * 20) % 2) continue;
+    const y = BY + BW / 2 - 20;
+    ctx.globalAlpha = 0.55; ctx.fillStyle = '#05040f'; ctx.fillRect(0, y - 6, W, b.sub ? 48 : 40); ctx.globalAlpha = 1;
+    ptext(ctx, b.text, W / 2, y, '#ffffff', sc, 1, b.col);
+    if (b.sub) ptext(ctx, b.sub, W / 2, y + 32, b.col, 1, 1);
+  }
+  if (G.phase === 'count') {
+    const n = Math.ceil(G.countT);
+    if (n <= 3 && n > 0) { ptext(ctx, String(n), W / 2, BY + BW / 2 - 18, '#ffffff', 5, 1, '#ff4fd8'); }
+    else ptext(ctx, 'READY', W / 2, BY + BW / 2 - 12, '#ffffff', 3, 1, '#5ff6ff');
+  }
+  if (G.paused) {
+    ctx.globalAlpha = 0.75; ctx.fillStyle = '#05040f'; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1;
+    ptext(ctx, 'PAUSED', W / 2, H / 2 - 20, '#ffffff', 3, 1, '#5ff6ff');
+    ptext(ctx, 'TAP TO GO ON', W / 2, H / 2 + 10, '#8ab8ff', 1, 1);
+  }
+}
+function renderGame() {
+  ctx.drawImage(G.fever ? BGF : BG, 0, 0);
+  drawVfxBack();
+  // twinkle
+  for (let i = 0; i < 12; i++) { const x = (i * 53 + 17) % W, y = (i * 97 + 29) % 90; if (Math.sin(T * 2 + i * 1.7) > 0.7) sparkle(ctx, x, y + 4, 1, '#bfe8ff'); }
+  boardFrame(T, G.fever, G.time < 10 && G.phase === 'play');
+  drawSlimes();
+  drawRipeRings();
+  drawTrace();
+  drawParts();
+  drawHud();
+  drawPops();
+  drawVfxFront();
+  drawBanners();
+  if (SHOWFPS) drawFps();
+}
+
+/* ---------------- TITLE & RESULT ---------------- */
+const TI = { sv: 0, s: 1, q: 0, qv: 0, demo: [] };
+function titleUpdate(dt) {
+  TI.qv += (-TI.q * 160 - TI.qv * 6) * dt; TI.q += TI.qv * dt;
+}
+const BTN = {};
+function button(id, x, y, w, h, label, col, sub) {
+  BTN[id] = { x, y, w, h };
+  ctx.fillStyle = '#05040f'; ctx.fillRect(x - 1, y - 1, w + 2, h + 2);
+  ctx.fillStyle = col; ctx.fillRect(x, y, w, h);
+  ctx.fillStyle = '#0c0a26'; ctx.fillRect(x + 1, y + 1, w - 2, h - 2);
+  ctx.globalAlpha = 0.25; ctx.fillStyle = col; ctx.fillRect(x + 1, y + 1, w - 2, Math.floor(h / 2) - 1); ctx.globalAlpha = 1;
+  ptext(ctx, label, x + w / 2, y + (sub ? 5 : Math.floor(h / 2) - 7), '#ffffff', 2, 1, col);
+  if (sub) ptext(ctx, sub, x + w / 2, y + h - 11, col, 1, 1);
+}
+function renderTitle() {
+  for (const k in BTN) delete BTN[k];
+  ctx.drawImage(BGT, 0, 0);
+  for (let i = 0; i < 16; i++) { const x = (i * 53 + 17) % W, y = (i * 97 + 29) % H; if (Math.sin(T * 2 + i * 1.7) > 0.6) sparkle(ctx, x, y, 1, '#bfe8ff'); }
+  ptext(ctx, 'SLYME', W / 2, 20, '#ffffff', 3, 1, '#ff4fd8');
+  ptext(ctx, 'SNAP', W / 2 + Math.round(Math.sin(T * 3) * 1), 44, '#5ff6ff', 5, 1, '#1a4a8a');
+  ptext(ctx, 'GALAXY', W / 2, 82, '#ffffff', 3, 1, '#8a5bff');
+  ptext(ctx, 'PROTOTYPE 2.2 - 60 SECONDS', W / 2, 106, '#6a72b0', 1, 1);
+  // the mascot, wobbling like jelly
+  const q = TI.q;
+  drawSlimeFull(ctx, MASCOT, W / 2, 158 + Math.round(q * 10), 26, { t: T, puddle: true, sx: 1 + q, sy: 1 - q * 0.8, rip: Math.min(1, Math.abs(TI.qv) * 0.2), mouth: Math.max(0, -q) * 2 });
+  BTN.mascot = { x: W / 2 - 34, y: 120, w: 68, h: 64 };
+  ptext(ctx, 'TRACE ONE COLOR. LET GO.', W / 2, 198, '#bfe8ff', 1, 1);
+  ptext(ctx, 'THEY SQUISH INTO ONE BIG SLYME.', W / 2, 208, '#bfe8ff', 1, 1);
+  ptext(ctx, 'GROW IT TO 10 AND IT POPS!', W / 2, 218, '#ffe45f', 1, 1);
+  button('play', 28, 234, 160, 36, 'PLAY', '#5ff6ff', 'BEST ' + fmt(SV.best));
+  const d = jstDate(), db = SV.daily.date === d ? SV.daily.best : 0;
+  button('daily', 28, 278, 160, 36, 'DAILY', '#ff4fd8', d.replace(/-/g, '/') + '  BEST ' + fmt(db));
+  ptext(ctx, 'SAME BOARD FOR EVERYONE TODAY', W / 2, 320, '#6a72b0', 1, 1);
+  BTN.sound = { x: W / 2 - 84, y: 336, w: 80, h: 14 };
+  ptext(ctx, 'SOUND ' + (SV.sound ? 'ON' : 'OFF'), W / 2 - 44, 340, SV.sound ? '#5fffb0' : '#6a72b0', 1, 1);
+  BTN.music = { x: W / 2 + 4, y: 336, w: 80, h: 14 };
+  ptext(ctx, 'MUSIC ' + (SV.music ? 'ON' : 'OFF'), W / 2 + 44, 340, SV.music && SV.sound ? '#5fffb0' : '#6a72b0', 1, 1);
+  ptext(ctx, 'GALAXY SLYME FROM HOSHIKUZU STATION', W / 2, H - 12, '#3a427a', 1, 1);
+}
+function renderResult() {
+  for (const k in BTN) delete BTN[k];
+  ctx.drawImage(G.fever ? BGTF : BGT, 0, 0);
+  SINK.y = 70; drawGalaxy(T, 3, G.fever);
+  ptext(ctx, 'TIME UP!', W / 2, 18, '#ffffff', 3, 1, '#ffe45f');
+  ptext(ctx, G.mode === 'daily' ? 'DAILY ' + G.date.replace(/-/g, '/') : 'FREE PLAY', W / 2, 104, '#8ab8ff', 1, 1);
+  ptext(ctx, 'SCORE', W / 2, 118, '#8ab8ff', 1, 1);
+  const s = fmt(G.score), sc = textW(s, 4) <= W - 16 ? 4 : 3;
+  ptext(ctx, s, W / 2, 130, '#ffffff', sc, 1, '#ff4fd8');
+  const best = G.mode === 'daily' ? SV.daily.best : SV.best;
+  if (G.newBest && Math.sin(T * 8) > -0.3) ptext(ctx, 'NEW BEST!', W / 2, 164, '#ffe45f', 2, 1, '#5a3a10');
+  else ptext(ctx, 'BEST ' + fmt(best), W / 2, 166, '#bfe8ff', 1, 1);
+  const rows = [['POPS', G.stats.pops], ['CHAINS', G.stats.chains], ['BIGGEST', 'MASS ' + G.stats.biggest], ['BEST MOVE', fmt(G.stats.bestMove)], ['FEVER', G.fever ? 'YES' : 'NO']];
+  rows.forEach((r, i) => { ptext(ctx, r[0], 36, 186 + i * 11, '#6a72b0', 1, 0); ptext(ctx, String(r[1]), W - 36, 186 + i * 11, '#ffffff', 1, 2); });
+  button('share', 28, 246, 160, 30, 'SHARE', '#ffe45f');
+  button('retry', 28, 284, 76, 30, 'RETRY', '#5ff6ff');
+  button('menu', 112, 284, 76, 30, 'MENU', '#ff4fd8');
+  if (G.shareT > 0) ptext(ctx, G.shareMsg, W / 2, 322, '#5fffb0', 1, 1);
+  const st = shareText().replace('\u2014', '-'), cut = st.indexOf(' - ');
+  ptext(ctx, st.slice(0, cut), W / 2, 336, '#4a5290', 1, 1); ptext(ctx, st.slice(cut + 1), W / 2, 346, '#4a5290', 1, 1);
+}
+async function doShare() {
+  const text = shareText();
+  let top = false; try { top = window.self === window.top; } catch (e) { }
+  if (top && navigator.share) { try { await navigator.share({ text }); G.shareMsg = 'SHARED!'; G.shareT = 2; return; } catch (e) { if (e && e.name === 'AbortError') return; } }
+  try { await navigator.clipboard.writeText(text); G.shareMsg = 'COPIED!'; } catch (e) { G.shareMsg = 'COPY FAILED'; }
+  G.shareT = 2;
+}
+
+/* ---------------- INPUT ---------------- */
+function toLogical(e) { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * W, (e.clientY - r.top) / r.height * H]; }
+function hit(id, x, y) { const b = BTN[id]; return b && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h; }
+let pointerId = null;
+function uiTap(x, y) {
+  if (SCREEN === 'title') {
+    if (hit('play', x, y)) { SFX.ui(); startGame('free'); }
+    else if (hit('daily', x, y)) { SFX.ui(); startGame('daily'); }
+    else if (hit('sound', x, y)) { SV.sound = !SV.sound; save(); SFX.ui(); }
+    else if (hit('music', x, y)) { SV.music = !SV.music; save(); SFX.ui(); }
+    return true;
+  }
+  if (SCREEN === 'result') {
+    if (hit('share', x, y)) doShare();
+    else if (hit('retry', x, y)) { SFX.ui(); startGame(G.mode); }
+    else if (hit('menu', x, y)) { SFX.ui(); SCREEN = 'title'; }
+    return true;
+  }
+  return false;
+}
+cv.addEventListener('pointerdown', e => {
+  e.preventDefault(); auUnlock();
+  const [x, y] = toLogical(e);
+  if (SCREEN === 'title') { if (hit('mascot', x, y)) { TI.qv -= 3; tone(330, 0.12, 'sine', 0.15, 520); } return; }
+  if (SCREEN === 'result') return;
+  if (G.paused) { G.paused = false; return; }
+  if (y > H - 22 && x > W - 44) { SCREEN = 'title'; G = null; cv.style.transform = ''; return; }
+  if (y > H - 22 && x < 90) { SHOWFPS = !SHOWFPS; return; }
+  G.fx = x; G.fy = y;
+  if (beginTrace(cellAt(x, y))) { pointerId = e.pointerId; try { cv.setPointerCapture(e.pointerId); } catch (er) { } }
+}, { passive: false });
+cv.addEventListener('pointermove', e => {
+  if (SCREEN !== 'game' || !G || !G.drag || e.pointerId !== pointerId) return;
+  e.preventDefault();
+  const [x, y] = toLogical(e);
+  // sample along the move so fast swipes do not skip a slime
+  const n = Math.max(1, Math.ceil(Math.hypot(x - G.fx, y - G.fy) / 4));
+  const sx = G.fx, sy = G.fy;
+  for (let k = 1; k <= n; k++) extendTrace(cellAt(lerp(sx, x, k / n), lerp(sy, y, k / n)));
+  G.fx = x; G.fy = y;
+}, { passive: false });
+function up(e) {
+  auUnlock();
+  if (SCREEN !== 'game') { const [x, y] = toLogical(e); uiTap(x, y); return; }
+  if (SCREEN === 'game' && G && G.drag && e.pointerId === pointerId) { const [x, y] = toLogical(e); G.fx = x; G.fy = y; release(); } pointerId = null; }
+cv.addEventListener('pointerup', up);
+cv.addEventListener('pointercancel', e => { if (SCREEN === 'game' && G && G.drag) cancelTrace(); pointerId = null; });
+document.addEventListener('visibilitychange', () => { if (document.hidden && SCREEN === 'game' && G && (G.phase === 'play' || G.phase === 'count')) { if (G.drag) cancelTrace(); G.paused = true; } });
+document.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
+
+/* ---------------- LOOP ---------------- */
+function render() {
+  if (SCREEN === 'title') renderTitle();
+  else if (SCREEN === 'game' && G) { SINK.y = 70; renderGame(); }
+  else if (SCREEN === 'result' && G) renderResult();
+}
+let lastTs = 0;
+// v2.2 frame-rate guard: if a play runs under 45 fps for 2 seconds in a row, effects drop to light mode
+let SHOWFPS = false;
+const PERF = { n: 0, acc: 0, work: 0, fps: 60, ms: 0, slow: 0, lowAt: '' };
+function drawFps() {
+  const s = 'FPS ' + Math.round(PERF.fps) + ' ' + PERF.ms.toFixed(1) + 'MS P' + (G ? G.parts.length : 0) + (LOWQ ? ' LITE' : '');
+  ctx.fillStyle = '#05040f'; ctx.fillRect(6, H - 24, textW(s, 1) + 4, 10); ptext(ctx, s, 8, H - 23, PERF.fps < 45 ? '#ff7aa8' : '#5fffb0', 1, 0);
+}
+function frame(ts) {
+  const dt = Math.min(1 / 30, Math.max(0, (ts - (lastTs || ts)) / 1000)); lastTs = ts;
+  const w0 = performance.now();
+  update(dt); render();
+  BGM.tick(SCREEN === 'game' && !!G && !G.paused && G.phase !== 'result' && SV.music && SV.sound);
+  if (SCREEN !== 'game' && VFX.sx | VFX.sy) { VFX.sx = VFX.sy = 0; cv.style.transform = ''; }
+  PERF.work += performance.now() - w0; PERF.n++; PERF.acc += dt;
+  if (PERF.acc >= 1) {
+    PERF.fps = PERF.n / PERF.acc; PERF.ms = PERF.work / PERF.n;
+    if (SCREEN === 'game' && G && G.phase === 'play' && !G.paused && PERF.fps < 45) { if (++PERF.slow >= 2 && !LOWQ) { LOWQ = true; PERF.lowAt = (G.time).toFixed(1); } } else PERF.slow = 0;
+    PERF.n = 0; PERF.acc = 0; PERF.work = 0;
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+/* test hooks (used by the headless checks; harmless in play) */
+window.__snap = {
+  get G() { return G; }, startGame, update, render, sizeMult, chainMult, moveScore, popRadius, popLine, hasMove,
+  beginTrace, extendTrace, release, cancelTrace, cellAt, idx, newPiece, shareText, get SCREEN() { return SCREEN; },
+  get VFX() { return VFX; }, get LOWQ() { return LOWQ; }, set LOWQ(v) { LOWQ = v; }, PERF, frame, BGM
+};
+</script>
+</body>
+</html>
